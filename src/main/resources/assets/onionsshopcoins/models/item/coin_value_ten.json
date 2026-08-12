@@ -1,0 +1,6 @@
+{
+  "parent": "minecraft:item/generated",
+  "textures": {
+    "layer0": "onionsshopcoins:item/coin_value_ten"
+  }
+}

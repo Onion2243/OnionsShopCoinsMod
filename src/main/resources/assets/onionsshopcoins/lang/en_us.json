@@ -1,4 +1,9 @@
 {
   "item.onionsshopcoins.coin_value_one": "$1 Coin",
+  "item.onionsshopcoins.coin_value_five": "$5 Coin",
+  "item.onionsshopcoins.coin_value_ten": "$10 Coin",
+  "item.onionsshopcoins.coin_value_fifty": "$50 Coin",
+  "item.onionsshopcoins.coin_value_100": "$100 Coin",
+  "item.onionsshopcoins.coin_value_200": "$200 Coin",
   "creativetab.onionsshopcoins.onions_shop_coins_tab": "Onion's Shop Coins"
 }

@@ -20,6 +20,12 @@ public class ModCreativeModeTabs {
                     .displayItems(((itemDisplayParameters, output) -> {
 
                         output.accept(ModItems.COIN_VALUE_ONE);
+                        output.accept(ModItems.COIN_VALUE_FIVE);
+                        output.accept(ModItems.COIN_VALUE_TEN);
+                        output.accept(ModItems.COIN_VALUE_FIFTY);
+                        output.accept(ModItems.COIN_VALUE_100);
+                        output.accept(ModItems.COIN_VALUE_200);
+
 
                     })).build());
 
