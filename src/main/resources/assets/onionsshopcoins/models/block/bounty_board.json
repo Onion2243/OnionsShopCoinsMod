@@ -1,0 +1,8 @@
+{
+  "parent": "minecraft:block/orientable",
+  "textures": {
+    "front": "onionsshopcoins:block/bounty_board",
+    "side": "onionsshopcoins:block/bounty_board_wood",
+    "top": "onionsshopcoins:block/bounty_board_wood"
+  }
+}

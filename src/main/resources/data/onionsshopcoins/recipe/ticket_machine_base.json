@@ -1,0 +1,21 @@
+{
+  "pattern": [
+    "III",
+    "C C",
+    "III"
+  ],
+  "category": "building",
+  "result": {
+    "count": 1,
+    "id": "onionsshopcoins:ticket_machine_base"
+  },
+  "type": "minecraft:crafting_shaped",
+  "key": {
+    "I": {
+      "item": "minecraft:iron_ingot"
+    },
+    "C": {
+      "item": "minecraft:copper_ingot"
+    }
+  }
+}

@@ -29,6 +29,10 @@ public class ModItems {
     public static final DeferredItem<Item> COIN_VALUE_200 = ITEMS.register("coin_value_200",
             () -> new Item(new Item.Properties()));
 
+    // Stores loose coins as a single balance.
+    public static final DeferredItem<Item> COIN_POUCH = ITEMS.register("coin_pouch",
+            () -> new CoinPouchItem(new Item.Properties().stacksTo(1)));
+
     // Class To Register All Items
     public static void register(IEventBus eventBus) {
         ITEMS.register(eventBus);

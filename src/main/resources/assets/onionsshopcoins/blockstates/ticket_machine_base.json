@@ -1,0 +1,7 @@
+{
+  "variants": {
+    "": {
+      "model": "onionsshopcoins:block/ticket_machine_base"
+    }
+  }
+}

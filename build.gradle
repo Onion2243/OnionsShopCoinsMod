@@ -28,7 +28,10 @@ sourceSets.main.resources {
 }
 
 repositories {
-    // Add here additional repositories if required by some of the dependencies below.
+    maven {
+        url = 'https://maven.blamejared.com/'
+        content { includeGroup('mezz.jei') }
+    }
 }
 
 base {
@@ -116,6 +119,12 @@ configurations {
 }
 
 dependencies {
+    def installedJei = file("run/mods/jei-${minecraft_version}-neoforge-${jei_version}.jar")
+    if (installedJei.isFile()) {
+        compileOnly files(installedJei)
+    } else {
+        compileOnly "mezz.jei:jei-${minecraft_version}-common-api:${jei_version}"
+    }
     // Example optional mod dependency with JEI
     // The JEI API is declared for compile time use, while the full JEI artifact is used at runtime
     // compileOnly "mezz.jei:jei-${mc_version}-common-api:${jei_version}"
@@ -151,6 +160,7 @@ var generateModMetadata = tasks.register("generateModMetadata", ProcessResources
             mod_name               : mod_name,
             mod_license            : mod_license,
             mod_version            : mod_version,
+            mod_description        : mod_description,
     ]
     inputs.properties replaceProperties
     expand replaceProperties
@@ -160,6 +170,12 @@ var generateModMetadata = tasks.register("generateModMetadata", ProcessResources
 // Include the output of "generateModMetadata" as an input directory for the build
 // this works with both building through Gradle and the IDE.
 sourceSets.main.resources.srcDir generateModMetadata
+
+tasks.named('processResources', ProcessResources) {
+    from('examples/onionsshopcoins.json') {
+        into 'defaults'
+    }
+}
 // To avoid having to run "generateModMetadata" manually, make it run on every project reload
 neoForge.ideSyncTask generateModMetadata
 

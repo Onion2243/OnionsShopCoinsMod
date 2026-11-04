@@ -1,6 +1,7 @@
 package com.onion.onionshopcoins.item;
 
 import com.onion.onionshopcoins.OnionsShopCoins;
+import com.onion.onionshopcoins.ticket.TicketBlocks;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.CreativeModeTab;
@@ -25,6 +26,11 @@ public class ModCreativeModeTabs {
                         output.accept(ModItems.COIN_VALUE_FIFTY);
                         output.accept(ModItems.COIN_VALUE_100);
                         output.accept(ModItems.COIN_VALUE_200);
+                        output.accept(ModItems.COIN_POUCH);
+                        output.accept(TicketBlocks.BASE.get());
+                        output.accept(TicketBlocks.TERMINAL.get());
+                        output.accept(TicketBlocks.CHUTE.get());
+                        output.accept(TicketBlocks.BOUNTY_BOARD.get());
 
 
                     })).build());

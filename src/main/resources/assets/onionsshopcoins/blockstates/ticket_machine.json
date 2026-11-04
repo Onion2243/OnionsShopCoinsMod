@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "onionsshopcoins:block/ticket_machine"
+    },
+    "facing=west": {
+      "y": 270,
+      "model": "onionsshopcoins:block/ticket_machine"
+    },
+    "facing=south": {
+      "y": 180,
+      "model": "onionsshopcoins:block/ticket_machine"
+    },
+    "facing=east": {
+      "y": 90,
+      "model": "onionsshopcoins:block/ticket_machine"
+    }
+  }
+}

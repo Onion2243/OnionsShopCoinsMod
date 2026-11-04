@@ -1,0 +1,8 @@
+{
+  "replace": false,
+  "values": [
+    "onionsshopcoins:ticket_machine",
+    "onionsshopcoins:ticket_machine_base",
+    "onionsshopcoins:ticket_machine_chute"
+  ]
+}

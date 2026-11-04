@@ -1,0 +1,11 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": ["ICI", "IHI", "III"],
+  "key": {
+    "I": { "item": "minecraft:iron_ingot" },
+    "C": { "item": "minecraft:copper_ingot" },
+    "H": { "item": "minecraft:hopper" }
+  },
+  "result": { "id": "onionsshopcoins:ticket_machine_chute", "count": 1 }
+}

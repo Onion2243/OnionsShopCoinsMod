@@ -1,0 +1,7 @@
+{
+  "parent": "minecraft:block/cube_column",
+  "textures": {
+    "side": "onionsshopcoins:block/ticket_machine_base",
+    "end": "onionsshopcoins:block/ticket_machine_top"
+  }
+}

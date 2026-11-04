@@ -1,0 +1,10 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "equipment",
+  "pattern": [" S ", "L L", "LLL"],
+  "key": {
+    "S": { "item": "minecraft:string" },
+    "L": { "item": "minecraft:leather" }
+  },
+  "result": { "id": "onionsshopcoins:coin_pouch", "count": 1 }
+}

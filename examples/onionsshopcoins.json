@@ -1,0 +1,328 @@
+{
+  "Shop Offers": [
+    {
+      "Item": "ars_nouveau:source_gem",
+      "Items per Purchase": 4,
+      "Coin Price": 12
+    },
+    {
+      "Item": "irons_spellbooks:arcane_essence",
+      "Items per Purchase": 4,
+      "Coin Price": 16
+    },
+    {
+      "Item": "occultism:spirit_attuned_gem",
+      "Items per Purchase": 1,
+      "Coin Price": 20
+    }
+  ],
+  "MineColonies": {
+    "Enable Building Orders": true,
+    "Price per Item": {}
+  },
+  "Bounty Board": {
+    "Enable MineColonies Requests": true,
+    "Deliver Colony Requests to Colonists": true,
+    "One-Time Bounties": [
+      {
+        "ID": "onionsshopcoins:firewood",
+        "Title": "Firewood",
+        "Item": "minecraft:oak_log",
+        "Quantity": 12,
+        "Dependencies": [],
+        "Item Rewards": [
+          { "Item": "minecraft:bread", "Count": 8 },
+          { "Item": "minecraft:iron_axe", "Count": 1 },
+          { "Item": "minecraft:compass", "Count": 1 },
+          { "Item": "onionsshopcoins:coin_value_ten", "Count": 2 }
+        ]
+      }
+    ],
+    "Repeatable Bounties": [
+      {
+        "ID": "onionsshopcoins:daily_bread",
+        "Title": "Bread",
+        "Item": "minecraft:bread",
+        "Quantity": 12,
+        "Item Rewards": [
+          {
+            "Item": "onionsshopcoins:coin_value_ten",
+            "Count": 3
+          },
+          {
+            "Item": "onionsshopcoins:coin_value_five",
+            "Count": 1
+          },
+          {
+            "Item": "onionsshopcoins:coin_value_one",
+            "Count": 1
+          }
+        ]
+      },
+      {
+        "ID": "onionsshopcoins:daily_oak_log",
+        "Title": "Oak Logs",
+        "Item": "minecraft:oak_log",
+        "Quantity": 24,
+        "Item Rewards": [
+          {
+            "Item": "onionsshopcoins:coin_value_ten",
+            "Count": 3
+          },
+          {
+            "Item": "onionsshopcoins:coin_value_five",
+            "Count": 1
+          },
+          {
+            "Item": "onionsshopcoins:coin_value_one",
+            "Count": 1
+          }
+        ]
+      },
+      {
+        "ID": "onionsshopcoins:daily_wheat",
+        "Title": "Wheat",
+        "Item": "minecraft:wheat",
+        "Quantity": 32,
+        "Item Rewards": [
+          {
+            "Item": "onionsshopcoins:coin_value_ten",
+            "Count": 3
+          },
+          {
+            "Item": "onionsshopcoins:coin_value_one",
+            "Count": 2
+          }
+        ]
+      },
+      {
+        "ID": "onionsshopcoins:daily_carrot",
+        "Title": "Carrots",
+        "Item": "minecraft:carrot",
+        "Quantity": 24,
+        "Item Rewards": [
+          {
+            "Item": "onionsshopcoins:coin_value_ten",
+            "Count": 3
+          }
+        ]
+      },
+      {
+        "ID": "onionsshopcoins:daily_bricks",
+        "Title": "Bricks",
+        "Item": "minecraft:bricks",
+        "Quantity": 24,
+        "Item Rewards": [
+          {
+            "Item": "onionsshopcoins:coin_value_fifty",
+            "Count": 1
+          },
+          {
+            "Item": "onionsshopcoins:coin_value_five",
+            "Count": 1
+          },
+          {
+            "Item": "onionsshopcoins:coin_value_one",
+            "Count": 1
+          }
+        ]
+      },
+      {
+        "ID": "onionsshopcoins:daily_glass",
+        "Title": "Glass",
+        "Item": "minecraft:glass",
+        "Quantity": 32,
+        "Item Rewards": [
+          {
+            "Item": "onionsshopcoins:coin_value_ten",
+            "Count": 4
+          },
+          {
+            "Item": "onionsshopcoins:coin_value_five",
+            "Count": 1
+          },
+          {
+            "Item": "onionsshopcoins:coin_value_one",
+            "Count": 3
+          }
+        ]
+      },
+      {
+        "ID": "onionsshopcoins:daily_iron_ingot",
+        "Title": "Iron Ingots",
+        "Item": "minecraft:iron_ingot",
+        "Quantity": 12,
+        "Item Rewards": [
+          {
+            "Item": "onionsshopcoins:coin_value_fifty",
+            "Count": 1
+          },
+          {
+            "Item": "onionsshopcoins:coin_value_ten",
+            "Count": 2
+          },
+          {
+            "Item": "onionsshopcoins:coin_value_one",
+            "Count": 2
+          }
+        ]
+      },
+      {
+        "ID": "onionsshopcoins:daily_leather",
+        "Title": "Leather",
+        "Item": "minecraft:leather",
+        "Quantity": 12,
+        "Item Rewards": [
+          {
+            "Item": "onionsshopcoins:coin_value_ten",
+            "Count": 4
+          },
+          {
+            "Item": "onionsshopcoins:coin_value_five",
+            "Count": 1
+          },
+          {
+            "Item": "onionsshopcoins:coin_value_one",
+            "Count": 3
+          }
+        ]
+      },
+      {
+        "ID": "onionsshopcoins:daily_potato",
+        "Title": "Potatoes",
+        "Item": "minecraft:potato",
+        "Quantity": 32,
+        "Item Rewards": [
+          {
+            "Item": "onionsshopcoins:coin_value_ten",
+            "Count": 3
+          },
+          {
+            "Item": "onionsshopcoins:coin_value_five",
+            "Count": 1
+          },
+          {
+            "Item": "onionsshopcoins:coin_value_one",
+            "Count": 1
+          }
+        ]
+      },
+      {
+        "ID": "onionsshopcoins:daily_spruce_log",
+        "Title": "Spruce Logs",
+        "Item": "minecraft:spruce_log",
+        "Quantity": 24,
+        "Item Rewards": [
+          {
+            "Item": "onionsshopcoins:coin_value_ten",
+            "Count": 3
+          },
+          {
+            "Item": "onionsshopcoins:coin_value_five",
+            "Count": 1
+          },
+          {
+            "Item": "onionsshopcoins:coin_value_one",
+            "Count": 1
+          }
+        ]
+      },
+      {
+        "ID": "onionsshopcoins:daily_string",
+        "Title": "String",
+        "Item": "minecraft:string",
+        "Quantity": 16,
+        "Item Rewards": [
+          {
+            "Item": "onionsshopcoins:coin_value_ten",
+            "Count": 4
+          },
+          {
+            "Item": "onionsshopcoins:coin_value_one",
+            "Count": 4
+          }
+        ]
+      },
+      {
+        "ID": "onionsshopcoins:daily_bone",
+        "Title": "Bones",
+        "Item": "minecraft:bone",
+        "Quantity": 24,
+        "Item Rewards": [
+          {
+            "Item": "onionsshopcoins:coin_value_ten",
+            "Count": 4
+          },
+          {
+            "Item": "onionsshopcoins:coin_value_five",
+            "Count": 1
+          },
+          {
+            "Item": "onionsshopcoins:coin_value_one",
+            "Count": 3
+          }
+        ]
+      },
+      {
+        "ID": "onionsshopcoins:daily_paper",
+        "Title": "Paper",
+        "Item": "minecraft:paper",
+        "Quantity": 24,
+        "Item Rewards": [
+          {
+            "Item": "onionsshopcoins:coin_value_ten",
+            "Count": 4
+          }
+        ]
+      },
+      {
+        "ID": "onionsshopcoins:daily_copper_ingot",
+        "Title": "Copper Ingots",
+        "Item": "minecraft:copper_ingot",
+        "Quantity": 24,
+        "Item Rewards": [
+          {
+            "Item": "onionsshopcoins:coin_value_fifty",
+            "Count": 1
+          },
+          {
+            "Item": "onionsshopcoins:coin_value_one",
+            "Count": 2
+          }
+        ]
+      },
+      {
+        "ID": "onionsshopcoins:daily_cooked_beef",
+        "Title": "Cooked Beef",
+        "Item": "minecraft:cooked_beef",
+        "Quantity": 16,
+        "Item Rewards": [
+          {
+            "Item": "onionsshopcoins:coin_value_fifty",
+            "Count": 1
+          },
+          {
+            "Item": "onionsshopcoins:coin_value_one",
+            "Count": 2
+          }
+        ]
+      },
+      {
+        "ID": "onionsshopcoins:daily_book",
+        "Title": "Books",
+        "Item": "minecraft:book",
+        "Quantity": 8,
+        "Item Rewards": [
+          {
+            "Item": "onionsshopcoins:coin_value_fifty",
+            "Count": 1
+          },
+          {
+            "Item": "onionsshopcoins:coin_value_ten",
+            "Count": 1
+          }
+        ]
+      }
+    ]
+  }
+}

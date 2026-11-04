@@ -1,0 +1,8 @@
+{
+  "parent": "minecraft:block/orientable",
+  "textures": {
+    "front": "onionsshopcoins:block/ticket_machine_chute",
+    "side": "onionsshopcoins:block/ticket_machine_side",
+    "top": "onionsshopcoins:block/ticket_machine_top"
+  }
+}
