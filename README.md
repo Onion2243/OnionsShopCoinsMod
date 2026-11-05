@@ -76,7 +76,9 @@ file. Use item IDs for entries from Minecraft or installed mods.
 The [ready-to-copy example config](examples/onionsshopcoins.json) includes Source Gems, Arcane Essence, and Spirit Attuned Gems.
 
 **Coin Price** is the total for one shop purchase. **Price per Item** sets
-colony material prices individually. Zero removes a material from sale.
+colony material prices individually. Defaults are priced at about 40% of
+their previous values, with a one-coin minimum. Explicit overrides use the
+configured price. Zero removes a material from sale.
 Reopen the Kiosk after editing. The mod keeps the last valid settings if a
 manual edit contains errors.
 
@@ -93,9 +95,11 @@ the hut. Warehouse tracking ends when supplies enter the warehouse.
 
 ## Bounty Board
 
-Villages get an assembled Bounty Board near the town center when the nearby
-chunks load, including villages in existing worlds. The mod looks for clear
-ground and records successful placements so broken boards stay broken.
+Vanilla villages, Epic Structures: Villages replacements, and ChoiceTheorem's
+Overhauled Village settlements can get an assembled Bounty Board when nearby
+chunks load, including in existing worlds. The mod looks for clear ground
+near the town center or in an open courtyard and records successful placements
+so broken boards stay broken.
 
 Craft six Bounty Board blocks from planks, sticks, and paper. Place the six
 blocks facing the same way and add two wooden fences under the outer columns.

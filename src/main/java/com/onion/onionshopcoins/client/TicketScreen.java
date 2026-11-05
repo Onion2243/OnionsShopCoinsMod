@@ -1,5 +1,7 @@
 package com.onion.onionshopcoins.client;
 
+import com.onion.onionshopcoins.CoinText;
+
 import com.onion.onionshopcoins.ticket.TicketMachine;
 import com.onion.onionshopcoins.ticket.TicketView;
 import java.util.List;
@@ -124,8 +126,7 @@ public final class TicketScreen extends Screen {
         search.setValue(view.search());
         button(divider - 48, 52, 40, text("search"), this::submitSearch, true);
         if (view.colony() && !view.picker()) {
-            button(divider + 6, 52, detailWidth(), text("fulfill"), this::confirmOrder,
-                    view.builder() && view.orderPrice() > 0 && view.balance() >= view.orderPrice());
+            button(divider + 6, 52, detailWidth(), text("fulfill"), this::confirmOrder, true);
         } else if (!view.search().isEmpty()) {
             action(divider + 6, 52, detailWidth(), "clear_search", "search", true);
         }
@@ -232,6 +233,10 @@ public final class TicketScreen extends Screen {
     }
 
     private void confirmOrder() {
+        if (view.orderPrice() <= 0) {
+            send("fulfill");
+            return;
+        }
         confirm(text("fulfill"), text("order_confirm", view.orderName(), view.orderPrice()), "fulfill");
     }
 
@@ -425,7 +430,7 @@ public final class TicketScreen extends Screen {
     }
 
     private static Component text(String key, Object... args) {
-        return Component.translatable("ticket.onionsshopcoins." + key, args);
+        return Component.translatable("ticket.onionsshopcoins." + key, CoinText.groupedArguments(args));
     }
 
     private class MachineButton extends Button {

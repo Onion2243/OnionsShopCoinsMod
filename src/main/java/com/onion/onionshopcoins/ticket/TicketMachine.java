@@ -1,5 +1,7 @@
 package com.onion.onionshopcoins.ticket;
 
+import com.onion.onionshopcoins.CoinText;
+
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
@@ -243,7 +245,7 @@ public final class TicketMachine {
                 player.serverLevel().getGameTime() + 6000, page, colony, search, order,
                 picker ? List.of() : visible.stream().map(Offer::quote).toList(),
                 picker ? visible.stream().map(Offer::order).toList() : List.of(),
-                entire.stream().map(Offer::quote).toList(), cart);
+                entire.stream().filter(offer -> offer.price() > 0).map(Offer::quote).toList(), cart);
         SESSIONS.put(player, session);
 
         List<TicketView.Row> rows = visible.stream().map(offer -> picker
@@ -496,7 +498,7 @@ public final class TicketMachine {
         long total = 0;
         for (Offer offer : order) {
             if (offer.price() <= 0) {
-                return -1;
+                continue;
             }
             try {
                 total = Math.addExact(total, Math.multiplyExact(offer.price() / offer.stack().getCount(),
@@ -505,12 +507,16 @@ public final class TicketMachine {
                 return -1;
             }
         }
-        return total;
+        return total > 0 ? total : -1;
     }
 
     private static int fulfill(ServerPlayer player, Session session) {
         List<Offer> current = offers(player, session.pos(), true).stream()
-                .filter(offer -> session.order().equals(offer.order())).toList();
+                .filter(offer -> offer.price() > 0 && session.order().equals(offer.order())).toList();
+        if (session.entireOrder().isEmpty()) {
+            refresh(player, session, message("order_unavailable"));
+            return 0;
+        }
         if (current.isEmpty() || current.size() != session.entireOrder().size()) {
             refresh(player, session, message("changed"));
             return 0;
@@ -530,31 +536,43 @@ public final class TicketMachine {
             return 0;
         }
         IItemHandler inventory = current.getFirst().builderInventory();
-        List<ItemStack> stock = current.stream().map(offer -> offer.stack().copyWithCount(offer.needed())).toList();
-        List<Placement> plan = inventory == null ? List.of() : planDelivery(inventory, stock);
-        if (plan.isEmpty()) {
-            refresh(player, session, message("builder_full"));
+        if (inventory == null) {
+            refresh(player, session, message("builder_unavailable"));
             return 0;
         }
 
+        Delivery delivery = deliverOrder(inventory, current);
+        if (delivery.quantity() == 0) {
+            refresh(player, session, message("builder_full"));
+            return 0;
+        }
+        accounts.setBalance(player.getUUID(), balance - delivery.cost());
+        boolean complete = delivery.cost() == price;
+        accounts.record(player, complete ? "builder" : "builder_partial",
+                current.getFirst().group().getString(), -delivery.cost(), delivery.quantity());
+        refresh(player, session, message(complete ? "order_sent" : "order_partial", delivery.cost()));
+        return 1;
+    }
+
+    record Delivery(long cost, long quantity) {}
+
+    static Delivery deliverOrder(IItemHandler inventory, List<Offer> offers) {
+        var stock = offers.stream().map(offer -> offer.stack().copyWithCount(offer.needed())).toList();
         long paid = 0;
-        for (Placement placement : plan) {
+        long quantity = 0;
+        for (Placement placement : planDelivery(inventory, stock)) {
             int remaining = inventory.insertItem(placement.slot(), placement.stack().copy(), false).getCount();
-            Offer offer = current.get(placement.line());
-            paid += (offer.price() / offer.stack().getCount()) * (placement.stack().getCount() - remaining);
+            int delivered = placement.stack().getCount() - remaining;
+            Offer offer = offers.get(placement.line());
+            quantity += delivered;
+            paid += (offer.price() / offer.stack().getCount()) * delivered;
         }
-        accounts.setBalance(player.getUUID(), balance - paid);
-        if (paid > 0) {
-            accounts.record(player, paid == price ? "builder" : "builder_partial",
-                    current.getFirst().group().getString(), -paid, 0);
-        }
-        refresh(player, session, message(paid == price ? "order_sent" : "order_partial", paid));
-        return paid > 0 ? 1 : 0;
+        return new Delivery(paid, quantity);
     }
 
     private record Placement(int line, int slot, ItemStack stack) {}
 
-    // Reserve capacity across all lines before inserting any part of the order.
+    // Reserve available capacity across all lines before inserting any part of the order.
     private static List<Placement> planDelivery(IItemHandler inventory, List<ItemStack> stock) {
         List<ItemStack> reserved = new ArrayList<>();
         for (int slot = 0; slot < inventory.getSlots(); slot++) {
@@ -564,26 +582,28 @@ public final class TicketMachine {
         for (int line = 0; line < stock.size(); line++) {
             ItemStack item = stock.get(line);
             int remaining = item.getCount();
-            for (int slot = 0; slot < reserved.size() && remaining > 0; slot++) {
-                ItemStack held = reserved.get(slot);
-                if (!held.isEmpty() && !ItemStack.isSameItemSameComponents(held, item)) {
-                    continue;
+            // Top up matching stacks before using slots needed by other materials.
+            for (int pass = 0; pass < 2 && remaining > 0; pass++) {
+                boolean emptySlots = pass == 1;
+                for (int slot = 0; slot < reserved.size() && remaining > 0; slot++) {
+                    ItemStack held = reserved.get(slot);
+                    if (held.isEmpty() != emptySlots
+                            || (!emptySlots && !ItemStack.isSameItemSameComponents(held, item))) {
+                        continue;
+                    }
+                    int capacity = Math.min(item.getMaxStackSize(), inventory.getSlotLimit(slot)) - held.getCount();
+                    int amount = Math.min(remaining, capacity);
+                    if (amount <= 0) {
+                        continue;
+                    }
+                    ItemStack probe = item.copyWithCount(amount);
+                    int accepted = amount - inventory.insertItem(slot, probe, true).getCount();
+                    if (accepted > 0) {
+                        plan.add(new Placement(line, slot, item.copyWithCount(accepted)));
+                        reserved.set(slot, item.copyWithCount(held.getCount() + accepted));
+                        remaining -= accepted;
+                    }
                 }
-                int capacity = Math.min(item.getMaxStackSize(), inventory.getSlotLimit(slot)) - held.getCount();
-                int amount = Math.min(remaining, capacity);
-                if (amount <= 0) {
-                    continue;
-                }
-                ItemStack probe = item.copyWithCount(amount);
-                int accepted = amount - inventory.insertItem(slot, probe, true).getCount();
-                if (accepted > 0) {
-                    plan.add(new Placement(line, slot, item.copyWithCount(accepted)));
-                    reserved.set(slot, item.copyWithCount(held.getCount() + accepted));
-                    remaining -= accepted;
-                }
-            }
-            if (remaining > 0) {
-                return List.of();
             }
         }
         return plan;
@@ -726,6 +746,6 @@ public final class TicketMachine {
     }
 
     static MutableComponent message(String key, Object... args) {
-        return Component.translatable("ticket.onionsshopcoins." + key, args);
+        return Component.translatable("ticket.onionsshopcoins." + key, CoinText.groupedArguments(args));
     }
 }

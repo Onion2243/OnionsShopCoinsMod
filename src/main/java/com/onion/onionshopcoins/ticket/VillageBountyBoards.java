@@ -13,6 +13,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.StructureTags;
@@ -29,7 +30,7 @@ import net.neoforged.neoforge.event.level.ChunkEvent;
 import net.neoforged.neoforge.event.tick.LevelTickEvent;
 
 public final class VillageBountyBoards {
-    private static final int SEARCH_RADIUS = 18;
+    private static final int SEARCH_RADIUS = 48;
     private static final int CHECKS_PER_SECOND = 4;
     private static final Map<ServerLevel, SequencedMap<Long, StructureStart>> PENDING = new WeakHashMap<>();
     private static final List<BlockPos> SEARCH_OFFSETS = searchOffsets();
@@ -46,13 +47,22 @@ public final class VillageBountyBoards {
         for (var entry : event.getChunk().getAllStarts().entrySet()) {
             StructureStart start = entry.getValue();
             if (start.isValid() && structures.getResourceKey(entry.getKey())
-                    .flatMap(structures::getHolder).filter(holder -> holder.is(StructureTags.VILLAGE)).isPresent()) {
+                    .flatMap(structures::getHolder)
+                    .filter(holder -> isVillage(holder.key().location(), holder.is(StructureTags.VILLAGE))).isPresent()) {
                 long key = start.getChunkPos().toLong();
                 if (!PlacementData.get(level).placed.contains(key)) {
                     PENDING.computeIfAbsent(level, ignored -> new LinkedHashMap<>()).putIfAbsent(key, start);
                 }
             }
         }
+    }
+
+    static boolean isVillage(ResourceLocation id, boolean taggedVillage) {
+        String path = id.getPath();
+        String name = path.substring(path.lastIndexOf('/') + 1);
+        // CTOV registers separate village and outpost variants. Epic replaces vanilla villages.
+        return taggedVillage || (id.getNamespace().equals("ctov") && name.startsWith("village_"))
+                || (id.getNamespace().equals("minecraft") && path.startsWith("village_"));
     }
 
     public static void onLevelTick(LevelTickEvent.Post event) {
@@ -72,22 +82,28 @@ public final class VillageBountyBoards {
                 continue;
             }
             BlockPos center = village.getPieces().getFirst().getBoundingBox().getCenter();
-            if (!areaLoaded(level, center)) {
-                pending.put(next.getKey(), village);
-                continue;
-            }
-            if (place(level, village, center)) {
+            Placement result = place(level, village, center);
+            if (result == Placement.PLACED) {
                 PlacementData data = PlacementData.get(level);
                 data.placed.add(next.getKey());
                 data.setDirty();
+            } else if (result == Placement.WAITING) {
+                pending.put(next.getKey(), village);
             }
         }
     }
 
-    private static boolean place(ServerLevel level, StructureStart village, BlockPos center) {
+    private enum Placement { PLACED, WAITING, NO_SITE }
+
+    private static Placement place(ServerLevel level, StructureStart village, BlockPos center) {
         List<BoundingBox> buildings = village.getPieces().stream().map(piece -> piece.getBoundingBox()).toList();
+        boolean waiting = false;
         for (BlockPos offset : SEARCH_OFFSETS) {
             BlockPos horizontal = center.offset(offset);
+            if (!areaLoaded(level, horizontal, 2)) {
+                waiting = true;
+                continue;
+            }
             int y = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, horizontal.getX(), horizontal.getZ());
             BlockPos base = horizontal.atY(y);
             if (level.getBlockState(base.below()).is(Blocks.SNOW)) {
@@ -99,10 +115,10 @@ public final class VillageBountyBoards {
             }
             if (canPlace(level, buildings, base, facing)) {
                 assemble(level, base, facing);
-                return true;
+                return Placement.PLACED;
             }
         }
-        return false;
+        return waiting ? Placement.WAITING : Placement.NO_SITE;
     }
 
     private static boolean canPlace(ServerLevel level, List<BoundingBox> buildings, BlockPos base, Direction facing) {
@@ -117,13 +133,17 @@ public final class VillageBountyBoards {
                 BlockPos ground = spot.below();
                 BlockState foundation = level.getBlockState(ground);
                 if ((depth == 0 && !naturalGround(foundation))
-                        || !foundation.isFaceSturdy(level, ground, Direction.UP)
+                        || (!foundation.isFaceSturdy(level, ground, Direction.UP)
+                            && !(depth == 1 && foundation.is(Blocks.DIRT_PATH)))
                         || !clear(level.getBlockState(spot)) || !clear(level.getBlockState(spot.above()))
                         || (depth == 0 && !clear(level.getBlockState(spot.above(2))))) {
                     return false;
                 }
                 for (BoundingBox building : buildings) {
-                    if (building.isInside(spot) || building.isInside(spot.above(2))) {
+                    // Large templates can include outdoor courtyards in their bounding boxes.
+                    // Only accept outdoor ground inside those boxes, while keeping the footprint clear.
+                    if (depth == 0 && (building.isInside(spot) || building.isInside(spot.above())
+                            || building.isInside(spot.above(2))) && !courtyardGround(foundation)) {
                         return false;
                     }
                 }
@@ -142,6 +162,11 @@ public final class VillageBountyBoards {
                 || state.is(Blocks.GRAVEL) || state.is(Blocks.STONE);
     }
 
+    private static boolean courtyardGround(BlockState state) {
+        return state.is(Blocks.GRASS_BLOCK) || state.is(BlockTags.SAND)
+                || state.is(Blocks.SNOW_BLOCK) || state.is(Blocks.PODZOL);
+    }
+
     private static void assemble(ServerLevel level, BlockPos base, Direction facing) {
         BlockState board = TicketBlocks.BOUNTY_BOARD.get().defaultBlockState()
                 .setValue(BlockStateProperties.HORIZONTAL_FACING, facing);
@@ -155,8 +180,7 @@ public final class VillageBountyBoards {
         }
     }
 
-    private static boolean areaLoaded(ServerLevel level, BlockPos center) {
-        int padding = SEARCH_RADIUS + 2;
+    private static boolean areaLoaded(ServerLevel level, BlockPos center, int padding) {
         for (int x = (center.getX() - padding) >> 4; x <= (center.getX() + padding) >> 4; x++) {
             for (int z = (center.getZ() - padding) >> 4; z <= (center.getZ() + padding) >> 4; z++) {
                 if (!loaded(level, x, z)) {

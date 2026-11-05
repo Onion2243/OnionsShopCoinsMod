@@ -1,5 +1,7 @@
 package com.onion.onionshopcoins.ticket;
 
+import com.onion.onionshopcoins.CoinText;
+
 import com.onion.onionshopcoins.KioskSettings;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
@@ -431,6 +433,6 @@ public final class BountyBoard {
     }
 
     static net.minecraft.network.chat.MutableComponent message(String key, Object... args) {
-        return Component.translatable("bounty.onionsshopcoins." + key, args);
+        return Component.translatable("bounty.onionsshopcoins." + key, CoinText.groupedArguments(args));
     }
 }

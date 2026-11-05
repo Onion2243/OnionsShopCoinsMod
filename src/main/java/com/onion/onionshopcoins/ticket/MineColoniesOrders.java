@@ -141,8 +141,7 @@ final class MineColoniesOrders {
                 if (stack.isEmpty() || needed <= 0) {
                     continue;
                 }
-                int unitPrice = overrides.getOrDefault(BuiltInRegistries.ITEM.getKey(stack.getItem()),
-                        defaultPrice(stack));
+                int unitPrice = unitPrice(stack, overrides);
                 int quantity = Math.min(needed, stack.getMaxStackSize());
                 offers.add(new TicketMachine.Offer(prefix + entry.getKey(), group,
                             stack.copyWithCount(quantity), (long) quantity * unitPrice, inventory, unitPrice == 0 ? 0 : Math.min(TicketMachine.MAX_SETS, needed / quantity), prefix, needed));
@@ -224,8 +223,9 @@ final class MineColoniesOrders {
         if (hut == null) {
             return null;
         }
-        return (IItemHandler) hut.getClass().getMethod("getItemHandlerCap", Direction.class)
+        IItemHandler inventory = (IItemHandler) hut.getClass().getMethod("getItemHandlerCap", Direction.class)
                 .invoke(hut, (Direction) null);
+        return inventory != null && inventory.getSlots() > 0 ? inventory : null;
     }
 
     private static int stocked(IItemHandler inventory, ItemStack wanted) {
@@ -250,6 +250,11 @@ final class MineColoniesOrders {
 
     private static Object call(Object target, String method) throws ReflectiveOperationException {
         return target.getClass().getMethod(method).invoke(target);
+    }
+
+    static int unitPrice(ItemStack stack, Map<ResourceLocation, Integer> overrides) {
+        return overrides.getOrDefault(BuiltInRegistries.ITEM.getKey(stack.getItem()),
+                Math.max(1, (int) Math.round(defaultPrice(stack) * 0.4)));
     }
 
     private static int defaultPrice(ItemStack stack) {

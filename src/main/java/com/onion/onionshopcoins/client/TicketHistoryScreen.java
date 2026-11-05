@@ -67,7 +67,7 @@ final class TicketHistoryScreen extends Screen {
             int y = top + 27 + (index - start) * 24;
             graphics.fill(left + 7, y, left + panelWidth - 7, y + 22, 0xff191d22);
             String amount = receipt.type().equals("bounty_items") ? ""
-                    : (receipt.coins() > 0 ? "+" : "") + receipt.coins();
+                    : (receipt.coins() > 0 ? "+" : "") + com.onion.onionshopcoins.CoinText.grouped(receipt.coins());
             graphics.drawString(font, amount, left + panelWidth - 12 - font.width(amount), y + 3, 0xffffac46);
             Component type = text("receipt_" + receipt.type());
             String label = receipt.detail().isEmpty() ? type.getString() : type.getString() + " | " + receipt.detail();

@@ -21,6 +21,7 @@ public record BountyView(UUID token, boolean open, List<Request> oneTime, List<R
         implements CustomPacketPayload {
     static final int LIMIT = 64;
     public static final int CLAIM_LIMIT = 8;
+    public static final int PLAYER_POST_LIMIT = 6;
     public static final int MAX_QUANTITY = Inventory.INVENTORY_SIZE * 64;
     public static final int MAX_REWARD = 1_000_000;
     private static final Type<BountyView> TYPE =

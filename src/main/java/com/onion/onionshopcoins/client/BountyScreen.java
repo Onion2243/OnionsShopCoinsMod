@@ -1,5 +1,7 @@
 package com.onion.onionshopcoins.client;
 
+import com.onion.onionshopcoins.CoinText;
+
 import com.onion.onionshopcoins.ticket.BountyView;
 import com.onion.onionshopcoins.ticket.BountyRewards;
 import com.onion.onionshopcoins.ticket.BountyPost;
@@ -438,7 +440,7 @@ public final class BountyScreen extends Screen {
     }
 
     private static Component text(String key, Object... args) {
-        return Component.translatable("bounty.onionsshopcoins." + key, args);
+        return Component.translatable("bounty.onionsshopcoins." + key, CoinText.groupedArguments(args));
     }
 
     private class BoardButton extends Button {
