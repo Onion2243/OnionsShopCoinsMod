@@ -6,6 +6,8 @@ import com.onion.onionshopcoins.item.ModItems;
 import com.onion.onionshopcoins.item.CoinPouchItem;
 import com.onion.onionshopcoins.ticket.TicketBlocks;
 import com.onion.onionshopcoins.ticket.BountyBoard;
+import com.onion.onionshopcoins.ticket.BountyAutomation;
+import com.onion.onionshopcoins.ticket.PvpBounties;
 import com.onion.onionshopcoins.ticket.BountyView;
 import com.onion.onionshopcoins.ticket.TicketMachine;
 import com.onion.onionshopcoins.ticket.TicketView;
@@ -30,6 +32,9 @@ public class OnionsShopCoins {
         NeoForge.EVENT_BUS.addListener(TicketMachine::registerCommands);
         NeoForge.EVENT_BUS.addListener(BountyBoard::registerCommands);
         NeoForge.EVENT_BUS.addListener(BountyBoard::deliver);
+        NeoForge.EVENT_BUS.addListener(BountyAutomation::tick);
+        NeoForge.EVENT_BUS.addListener(BountyBoard::syncTracked);
+        NeoForge.EVENT_BUS.addListener(net.neoforged.bus.api.EventPriority.LOWEST, PvpBounties::onDeath);
         NeoForge.EVENT_BUS.addListener(VillageBountyBoards::onChunkLoad);
         NeoForge.EVENT_BUS.addListener(VillageBountyBoards::onLevelTick);
         NeoForge.EVENT_BUS.addListener(net.neoforged.bus.api.EventPriority.LOWEST, CoinPouchItem::pickUpCoins);

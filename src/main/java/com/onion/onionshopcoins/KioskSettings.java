@@ -27,15 +27,20 @@ import net.neoforged.fml.loading.FMLPaths;
 
 public final class KioskSettings {
     public static final String SHOP = "Shop Offers";
+    public static final String SHOP_LIMIT = "Daily Shop Purchase Limit";
+    public static final String BUYBACK = "Buyback Offers";
+    public static final String MERCHANTS = "Traveling Merchants";
     public static final String COLONY = "MineColonies";
     public static final String BOARD = "Bounty Board";
     public static final String ORDERS = "Enable Building Orders";
     public static final String PRICES = "Price per Item";
     public static final String COLONY_REQUESTS = "Enable MineColonies Requests";
     public static final String COLONIST_DELIVERY = "Deliver Colony Requests to Colonists";
+    public static final String PVP_BOUNTIES = "Enable PvP Bounties";
     public static final String QUESTS = "One-Time Bounties";
     public static final String REPEATABLE = "Repeatable Bounties";
     public static final String REWARDS = "Item Rewards";
+    public static final String COIN_REWARDS = "Coin Rewards";
     public static final int QUEST_LIMIT = 256;
     private static final Path FILE = FMLPaths.CONFIGDIR.get().resolve("onionsshopcoins/settings.json");
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
@@ -45,17 +50,30 @@ public final class KioskSettings {
     private static long lastCheck = System.nanoTime() - TimeUnit.SECONDS.toNanos(1);
     private static String lastWarning;
 
-    public record ShopOffer(ResourceLocation item, int quantity, int price) {}
+    // Typed settings shared by the server and config editor
+
+    public record ShopOffer(ResourceLocation item, int quantity, int price, int dailyLimit) {}
+    public record MerchantOffer(ResourceLocation item, int quantity, int price, int stock) {}
+    public record Merchant(ResourceLocation id, String name, List<MerchantOffer> offers) {}
+    public record MerchantOptions(int daysPerVisit, List<Merchant> rotation) {}
+    public record BuybackOffer(ResourceLocation item, int payout, int dailyLimit) {}
     public record ColonyOptions(boolean buildingOrders, Map<ResourceLocation, Integer> prices) {}
-    public record BountyDefinition(ResourceLocation id, String title, ResourceLocation item, int quantity, List<ItemReward> rewards,
+    public record BountyDefinition(ResourceLocation id, String title, List<ItemRequirement> requirements,
+                                List<ItemReward> rewards, int coins,
                                 List<ResourceLocation> dependencies) {}
     public record ItemReward(ResourceLocation item, int count) {}
-    public record BountyOptions(boolean colonyRequests, boolean colonistDelivery, List<BountyDefinition> oneTimeBounties,
+    public record ItemRequirement(ResourceLocation item, int quantity) {}
+    public static final int REQUIREMENT_LIMIT = 6;
+    public record BountyOptions(boolean colonyRequests, boolean colonistDelivery, boolean pvpBounties,
+                                List<BountyDefinition> oneTimeBounties,
                                 List<BountyDefinition> repeatableBounties) {}
-    public record Settings(List<ShopOffer> offers, ColonyOptions colony, BountyOptions bounty) {}
+    public record Settings(int dailyShopLimit, List<ShopOffer> offers, List<BuybackOffer> buyback, MerchantOptions merchants,
+                           ColonyOptions colony, BountyOptions bounty) {}
     private record FileStamp(FileTime modified, long size, Object fileKey) {}
 
     private KioskSettings() {}
+
+    // File initialization and upgrades
 
     static void initialize() {
         if (Files.notExists(FILE)) {
@@ -72,7 +90,23 @@ public final class KioskSettings {
             try {
                 JsonObject document = JsonParser.parseString(Files.readString(FILE)).getAsJsonObject();
                 JsonObject board = group(document, BOARD);
-                boolean changed = false;
+                boolean changed = addDailyLimitFields(document);
+                if (!document.has(SHOP_LIMIT)) {
+                    document.addProperty(SHOP_LIMIT, 0);
+                    changed = true;
+                }
+                if (!document.has(MERCHANTS)) {
+                    document.add(MERCHANTS, DEFAULTS.get(MERCHANTS).deepCopy());
+                    changed = true;
+                }
+                if (!document.has(BUYBACK)) {
+                    document.add(BUYBACK, DEFAULTS.get(BUYBACK).deepCopy());
+                    changed = true;
+                }
+                if (!board.has(PVP_BOUNTIES)) {
+                    changed = true;
+                    board.addProperty(PVP_BOUNTIES, false);
+                }
                 for (String key : List.of(QUESTS, REPEATABLE)) {
                     if (!board.has(key)) {
                         board.add(key, DEFAULTS.getAsJsonObject(BOARD).get(key).deepCopy());
@@ -80,6 +114,7 @@ public final class KioskSettings {
                     }
                     changed |= migrateRewards(board.getAsJsonArray(key));
                 }
+                changed |= upgradeStockBounties(board);
                 if (changed) {
                     document.add(BOARD, board);
                     parse(document);
@@ -120,6 +155,8 @@ public final class KioskSettings {
     public static BountyOptions bountyOptions() {
         return settings().bounty();
     }
+
+    // Config editor and atomic saves
 
     public static String editorText() throws IOException {
         return Files.exists(FILE) ? Files.readString(FILE) : format(DEFAULTS);
@@ -164,8 +201,11 @@ public final class KioskSettings {
         entry.addProperty("Item", id);
         entry.addProperty("Items per Purchase", quantity);
         entry.addProperty("Coin Price", price);
+        entry.addProperty("Daily Purchase Limit", 0);
         return entry;
     }
+
+    // Parse market, colony, and bounty sections
 
     private static Settings parse(JsonObject document) {
         List<ShopOffer> offers = new ArrayList<>();
@@ -176,7 +216,8 @@ public final class KioskSettings {
                 throw new IllegalArgumentException("Each Shop Offers entry needs an Item ID.");
             }
             offers.add(new ShopOffer(itemId(entry.get("Item").getAsString()),
-                    integer(entry, "Items per Purchase", 1, 64), integer(entry, "Coin Price", 1, Integer.MAX_VALUE)));
+                    integer(entry, "Items per Purchase", 1, 64), integer(entry, "Coin Price", 1, Integer.MAX_VALUE),
+                    limit(entry, "Daily Purchase Limit")));
         }
         JsonObject colony = group(document, COLONY);
         Map<ResourceLocation, Integer> prices = new HashMap<>();
@@ -187,8 +228,54 @@ public final class KioskSettings {
             }
         }
         JsonObject board = group(document, BOARD);
-        return new Settings(List.copyOf(offers), new ColonyOptions(option(colony, ORDERS), Map.copyOf(prices)),
-                new BountyOptions(option(board, COLONY_REQUESTS), option(board, COLONIST_DELIVERY), parseBounties(board, QUESTS), parseBounties(board, REPEATABLE)));
+        return new Settings(limit(document, SHOP_LIMIT), List.copyOf(offers), parseBuyback(document), parseMerchants(document), new ColonyOptions(option(colony, ORDERS), Map.copyOf(prices)),
+                new BountyOptions(option(board, COLONY_REQUESTS), option(board, COLONIST_DELIVERY),
+                        board.has(PVP_BOUNTIES) && option(board, PVP_BOUNTIES),
+                        parseBounties(board, QUESTS), parseBounties(board, REPEATABLE)));
+    }
+
+    private static MerchantOptions parseMerchants(JsonObject document) {
+        JsonObject options = (document.has(MERCHANTS) ? document : DEFAULTS).getAsJsonObject(MERCHANTS);
+        int days = integer(options, "Days per Visit", 1, 365);
+        List<Merchant> rotation = new ArrayList<>();
+        Set<ResourceLocation> ids = new HashSet<>();
+        for (var row : options.getAsJsonArray("Rotation")) {
+            var entry = row.getAsJsonObject();
+            ResourceLocation id = itemId(string(entry, "ID"));
+            if (!ids.add(id)) {
+                throw new IllegalArgumentException("Duplicate traveling merchant ID: " + id);
+            }
+            Set<ResourceLocation> items = new HashSet<>();
+            List<MerchantOffer> offers = new ArrayList<>();
+            for (var stock : entry.getAsJsonArray("Offers")) {
+                var offer = stock.getAsJsonObject();
+                ResourceLocation item = itemId(string(offer, "Item"));
+                if (!items.add(item)) {
+                    throw new IllegalArgumentException("Duplicate item for merchant " + id + ": " + item);
+                }
+                offers.add(new MerchantOffer(item, integer(offer, "Items per Purchase", 1, 64),
+                        integer(offer, "Coin Price", 1, Integer.MAX_VALUE),
+                        limit(offer, "Stock per Visit")));
+            }
+            rotation.add(new Merchant(id, string(entry, "Name"), List.copyOf(offers)));
+        }
+        return new MerchantOptions(days, List.copyOf(rotation));
+    }
+
+    private static List<BuybackOffer> parseBuyback(JsonObject document) {
+        JsonArray rows = (document.has(BUYBACK) ? document : DEFAULTS).getAsJsonArray(BUYBACK);
+        List<BuybackOffer> offers = new ArrayList<>();
+        Set<ResourceLocation> items = new HashSet<>();
+        for (var row : rows) {
+            var entry = row.getAsJsonObject();
+            ResourceLocation item = itemId(string(entry, "Item"));
+            if (!items.add(item)) {
+                throw new IllegalArgumentException("Duplicate buyback item: " + item);
+            }
+            offers.add(new BuybackOffer(item, integer(entry, "Coins per Item", 1, Integer.MAX_VALUE),
+                    limit(entry, "Daily Sell Limit")));
+        }
+        return List.copyOf(offers);
     }
 
     private static List<BountyDefinition> parseBounties(JsonObject board, String key) {
@@ -210,8 +297,12 @@ public final class KioskSettings {
                     dependencies.add(itemId(dependency.getAsString()));
                 }
             }
-            var quest = new BountyDefinition(id, string(entry, "Title"), itemId(string(entry, "Item")),
-                    integer(entry, "Quantity", 1, 2304), parseRewards(entry),
+            int coins = entry.has(COIN_REWARDS) ? integer(entry, COIN_REWARDS, 0, Integer.MAX_VALUE) : 0;
+            var rewards = parseRewards(entry);
+            if (coins == 0 && rewards.isEmpty()) {
+                throw new IllegalArgumentException("A bounty needs Item Rewards or Coin Rewards: " + id);
+            }
+            var quest = new BountyDefinition(id, string(entry, "Title"), parseRequirements(entry), rewards, coins,
                     List.copyOf(dependencies));
             if (quests.putIfAbsent(id, quest) != null) {
                 throw new IllegalArgumentException("Duplicate bounty ID: " + id);
@@ -225,13 +316,37 @@ public final class KioskSettings {
         return List.copyOf(quests.values());
     }
 
+    private static List<ItemRequirement> parseRequirements(JsonObject entry) {
+        if (!entry.has("Requirements")) {
+            return List.of(new ItemRequirement(itemId(string(entry, "Item")), integer(entry, "Quantity", 1, 2304)));
+        }
+        JsonArray rows = entry.getAsJsonArray("Requirements");
+        if (rows.isEmpty() || rows.size() > REQUIREMENT_LIMIT) {
+            throw new IllegalArgumentException("Requirements must contain 1 to " + REQUIREMENT_LIMIT + " items.");
+        }
+        Set<ResourceLocation> items = new HashSet<>();
+        List<ItemRequirement> requirements = new ArrayList<>();
+        for (var row : rows) {
+            JsonObject requirement = row.getAsJsonObject();
+            ResourceLocation item = itemId(string(requirement, "Item"));
+            if (!items.add(item)) {
+                throw new IllegalArgumentException("Duplicate bounty requirement: " + item);
+            }
+            requirements.add(new ItemRequirement(item, integer(requirement, "Quantity", 1, 2304)));
+        }
+        return List.copyOf(requirements);
+    }
+
     private static List<ItemReward> parseRewards(JsonObject entry) {
         if (!entry.has(REWARDS) && entry.has("Coin Reward")) {
             return physicalCoins(integer(entry, "Coin Reward", 1, Integer.MAX_VALUE));
         }
         JsonArray rows = entry.getAsJsonArray(REWARDS);
-        if (rows == null || rows.isEmpty() || rows.size() > 16) {
-            throw new IllegalArgumentException("Item Rewards needs 1 to 16 entries.");
+        if (rows == null) {
+            return List.of();
+        }
+        if (rows.size() > 16) {
+            throw new IllegalArgumentException("Item Rewards supports up to 16 entries.");
         }
         List<ItemReward> rewards = new ArrayList<>();
         for (var row : rows) {
@@ -240,6 +355,8 @@ public final class KioskSettings {
         }
         return List.copyOf(rewards);
     }
+
+    // Upgrade legacy settings without replacing custom offers or quests.
 
     private static boolean migrateRewards(JsonArray quests) {
         boolean changed = false;
@@ -259,6 +376,36 @@ public final class KioskSettings {
             }
         }
         return changed;
+    }
+
+    private static boolean addDailyLimitFields(JsonObject document) {
+        if (!document.has(SHOP)) {
+            return false;
+        }
+        boolean changed = false;
+        for (var row : document.getAsJsonArray(SHOP)) {
+            JsonObject offer = row.getAsJsonObject();
+            if (!offer.has("Daily Purchase Limit")) {
+                offer.addProperty("Daily Purchase Limit", 0);
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    private static boolean upgradeStockBounties(JsonObject board) {
+        JsonArray stock = DEFAULTS.getAsJsonObject(BOARD).getAsJsonArray(REPEATABLE);
+        JsonArray previous = new JsonArray();
+        for (var entry : stock) {
+            if (!entry.getAsJsonObject().has("Requirements")) {
+                previous.add(entry);
+            }
+        }
+        if (!previous.equals(board.getAsJsonArray(REPEATABLE))) {
+            return false;
+        }
+        board.add(REPEATABLE, stock.deepCopy());
+        return true;
     }
 
     private static void normalizeRewards(JsonObject document) {
@@ -301,6 +448,8 @@ public final class KioskSettings {
         checked.add(id);
     }
 
+    // Common JSON field validation
+
     private static String string(JsonObject entry, String key) {
         var value = entry.get(key);
         if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString()
@@ -332,6 +481,10 @@ public final class KioskSettings {
         return item;
     }
 
+    private static int limit(JsonObject entry, String key) {
+        return entry.has(key) ? integer(entry, key, 0, Integer.MAX_VALUE) : 0;
+    }
+
     private static int integer(JsonObject group, String key, int min, int max) {
         var value = group.get(key);
         if (value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isNumber()) {
@@ -346,6 +499,8 @@ public final class KioskSettings {
         }
         throw new IllegalArgumentException(key + " must be a whole number from " + min + " to " + max + ".");
     }
+
+    // Bundled defaults and file replacement
 
     private static JsonObject loadDefaults() {
         var resource = KioskSettings.class.getResourceAsStream("/defaults/onionsshopcoins.json");

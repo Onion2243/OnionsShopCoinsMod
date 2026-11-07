@@ -14,10 +14,10 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 
-public record TicketView(UUID token, long balance, int page, int lastPage, boolean colony, boolean open,
+public record TicketView(UUID token, long balance, int page, int lastPage, boolean colony, boolean buyback, boolean open,
                          boolean tax, int pendingOrders, String search, List<Row> rows, Component status,
                          boolean picker, Component orderName, long orderPrice, boolean builder, boolean warehouse,
-                         List<Receipt> history, List<CartRow> cart)
+                         List<Receipt> history, List<CartRow> cart, boolean merchant, Component merchantName, int visitDaysLeft)
         implements CustomPacketPayload {
     public record Row(ItemStack stack, int quantity, long price, Component group, boolean builder, int maxSets, int needed) {}
 
@@ -36,7 +36,7 @@ public record TicketView(UUID token, long balance, int page, int lastPage, boole
 
     // Registers the server-authored shop view for the client screen.
     public static void register(RegisterPayloadHandlersEvent event) {
-        event.registrar("5").playToClient(TYPE, CODEC, (view, context) -> TicketScreen.receive(view));
+        event.registrar("7").playToClient(TYPE, CODEC, (view, context) -> TicketScreen.receive(view));
     }
 
     private void write(RegistryFriendlyByteBuf buffer) {
@@ -45,6 +45,7 @@ public record TicketView(UUID token, long balance, int page, int lastPage, boole
         buffer.writeVarInt(page);
         buffer.writeVarInt(lastPage);
         buffer.writeBoolean(colony);
+        buffer.writeBoolean(buyback);
         buffer.writeBoolean(open);
         buffer.writeBoolean(tax);
         buffer.writeVarInt(pendingOrders);
@@ -82,6 +83,9 @@ public record TicketView(UUID token, long balance, int page, int lastPage, boole
             buffer.writeVarInt(row.quantity());
             buffer.writeVarLong(row.price());
         }
+        buffer.writeBoolean(merchant);
+        ComponentSerialization.STREAM_CODEC.encode(buffer, merchantName);
+        buffer.writeVarInt(visitDaysLeft);
     }
 
     private static TicketView read(RegistryFriendlyByteBuf buffer) {
@@ -90,6 +94,7 @@ public record TicketView(UUID token, long balance, int page, int lastPage, boole
         int page = buffer.readVarInt();
         int lastPage = buffer.readVarInt();
         boolean colony = buffer.readBoolean();
+        boolean buyback = buffer.readBoolean();
         boolean open = buffer.readBoolean();
         boolean tax = buffer.readBoolean();
         int pendingOrders = buffer.readVarInt();
@@ -103,10 +108,11 @@ public record TicketView(UUID token, long balance, int page, int lastPage, boole
             rows.add(new Row(ItemStack.STREAM_CODEC.decode(buffer), buffer.readVarInt(), buffer.readVarLong(),
                     ComponentSerialization.STREAM_CODEC.decode(buffer), buffer.readBoolean(), buffer.readVarInt(), buffer.readVarInt()));
         }
-        return new TicketView(token, balance, page, lastPage, colony, open, tax, pendingOrders, search, List.copyOf(rows),
+        return new TicketView(token, balance, page, lastPage, colony, buyback, open, tax, pendingOrders, search, List.copyOf(rows),
                 ComponentSerialization.STREAM_CODEC.decode(buffer), buffer.readBoolean(),
                 ComponentSerialization.STREAM_CODEC.decode(buffer), buffer.readVarLong(), buffer.readBoolean(),
-                buffer.readBoolean(), readHistory(buffer), readCart(buffer));
+                buffer.readBoolean(), readHistory(buffer), readCart(buffer), buffer.readBoolean(),
+                ComponentSerialization.STREAM_CODEC.decode(buffer), buffer.readVarInt());
     }
 
     private static List<CartRow> readCart(RegistryFriendlyByteBuf buffer) {

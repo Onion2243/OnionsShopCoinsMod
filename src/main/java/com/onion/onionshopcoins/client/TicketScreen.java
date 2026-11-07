@@ -45,6 +45,8 @@ public final class TicketScreen extends Screen {
         this.view = view;
     }
 
+    // Server updates and selection retention
+
     public static void receive(TicketView view) {
         Minecraft client = Minecraft.getInstance();
         if (view.open()) {
@@ -67,7 +69,8 @@ public final class TicketScreen extends Screen {
     }
 
     private boolean sameSelection(TicketView next) {
-        if (selected < 0 || selected >= next.rows().size() || view.colony() != next.colony()
+        if (selected < 0 || selected >= next.rows().size() || view.colony() != next.colony() || view.buyback() != next.buyback()
+                || view.merchant() != next.merchant() || !view.merchantName().equals(next.merchantName())
                 || view.picker() != next.picker() || !view.orderName().equals(next.orderName())
                 || view.page() != next.page() || !view.search().equals(next.search())) {
             return false;
@@ -78,6 +81,8 @@ public final class TicketScreen extends Screen {
                 && old.group().equals(current.group()) && ItemStack.matches(old.stack(), current.stack());
     }
 
+    // Tabs and controls
+
     @Override
     protected void init() {
         panelWidth = Math.min(430, width - 8);
@@ -86,12 +91,22 @@ public final class TicketScreen extends Screen {
         top = (height - panelHeight) / 2;
         divider = panelWidth * 3 / 5;
         search = null;
-        int tabWidth = (panelWidth - 30) / 4;
-        button(9, 30, tabWidth, text("shop_tab"), () -> showOffers(false), tab != Tab.OFFERS || view.colony());
-        button(13 + tabWidth, 30, tabWidth, text("import_tab"), () -> showOffers(true), tab != Tab.OFFERS || !view.picker());
-        button(17 + 2 * tabWidth, 30, tabWidth, text("cart_tab", view.cart().size()),
+        int tabWidth = (panelWidth - 38) / 6;
+        int step = tabWidth + 4;
+        button(9, 30, tabWidth, text("shop_tab"), () -> showMarket("catalog"),
+                tab != Tab.OFFERS || view.colony() || view.buyback() || view.merchant());
+        button(9 + step, 30, tabWidth, text("buyback_tab"), () -> showMarket("buyback"),
+                tab != Tab.OFFERS || !view.buyback());
+        var merchantTab = button(9 + 2 * step, 30, tabWidth, text("merchant_tab"), () -> showMarket("merchant"),
+                tab != Tab.OFFERS || !view.merchant());
+        if (view.merchant() && view.visitDaysLeft() > 0) {
+            merchantTab.setTooltip(Tooltip.create(text("merchant_visit", view.merchantName(), view.visitDaysLeft())));
+        }
+        button(9 + 3 * step, 30, tabWidth, text("import_tab"), () -> showMarket("import"),
+                tab != Tab.OFFERS || !view.picker());
+        button(9 + 4 * step, 30, tabWidth, text("cart_tab", view.cart().size()),
                 () -> switchTab(Tab.CART), tab != Tab.CART);
-        button(21 + 3 * tabWidth, 30, tabWidth, text("wallet_tab"), () -> switchTab(Tab.WALLET), tab != Tab.WALLET);
+        button(9 + 5 * step, 30, tabWidth, text("wallet_tab"), () -> switchTab(Tab.WALLET), tab != Tab.WALLET);
 
         switch (tab) {
             case OFFERS -> buildOffers();
@@ -107,10 +122,16 @@ public final class TicketScreen extends Screen {
         }
     }
 
-    private void showOffers(boolean colony) {
+    private void showMarket(String market) {
         switchTab(Tab.OFFERS);
-        if (colony != view.colony() || (colony && !view.picker())) {
-            send(colony ? "import" : "catalog");
+        boolean alreadyOpen = switch (market) {
+            case "import" -> view.picker();
+            case "buyback" -> view.buyback();
+            case "merchant" -> view.merchant();
+            default -> !view.colony() && !view.buyback() && !view.merchant();
+        };
+        if (!alreadyOpen) {
+            send(market);
         }
     }
 
@@ -118,6 +139,8 @@ public final class TicketScreen extends Screen {
         tab = next;
         rebuildWidgets();
     }
+
+    // Market, cart, and wallet layouts
 
     private void buildOffers() {
         search = addRenderableWidget(new EditBox(font, left + 9, top + 52, divider - 61, 17, text("search")));
@@ -127,6 +150,8 @@ public final class TicketScreen extends Screen {
         button(divider - 48, 52, 40, text("search"), this::submitSearch, true);
         if (view.colony() && !view.picker()) {
             button(divider + 6, 52, detailWidth(), text("fulfill"), this::confirmOrder, true);
+        } else if (view.merchant()) {
+            action(divider + 6, 52, detailWidth(), "merchant_refresh", "page " + view.page(), true);
         } else if (!view.search().isEmpty()) {
             action(divider + 6, 52, detailWidth(), "clear_search", "search", true);
         }
@@ -136,6 +161,7 @@ public final class TicketScreen extends Screen {
             TicketView.Row row = view.rows().get(index);
             Component name = view.picker() ? row.group() : row.stack().getHoverName();
             Component price = view.picker() ? Component.empty()
+                    : view.buyback() ? text("sell_rate", row.price())
                     : row.price() == 0 ? text("not_for_sale") : text("cost", row.price());
             var button = addRenderableWidget(new ItemRow(index, row.stack(), name, price, !view.picker() && selected == index,
                     press -> {
@@ -228,6 +254,8 @@ public final class TicketScreen extends Screen {
         return total;
     }
 
+    // Purchase confirmation and quantity controls
+
     private void confirmCheckout() {
         confirm(text("cart_checkout"), text("cart_confirm", view.cart().size(), cartTotal()), "cart checkout");
     }
@@ -252,15 +280,22 @@ public final class TicketScreen extends Screen {
     private void quantityControls(TicketView.Row row) {
         int x = divider + 6;
         int maximum = row.maxSets();
+        if (maximum == 0) {
+            String reason = view.merchant() ? "merchant_sold_out" : !view.buyback() ? "daily_sold_out" : row.needed() == 0 ? "sell_limit" : "sell_no_items";
+            button(x, 144, detailWidth(), text(reason), () -> {}, false);
+            return;
+        }
         sets = Math.min(Math.max(1, sets), maximum);
-        EditBox quantity = addRenderableWidget(new EditBox(font, left + x + 22, top + 123, 28, 17, text("sets")));
-        quantity.setMaxLength(2);
+        int fieldWidth = view.buyback() ? 36 : 28;
+        EditBox quantity = addRenderableWidget(new EditBox(font, left + x + 22, top + 123, fieldWidth, 17, text("sets")));
+        quantity.setMaxLength(view.buyback() ? 4 : 2);
         quantity.setFilter(value -> value.isEmpty() || value.chars().allMatch(c -> c >= '0' && c <= '9')
                 && Integer.parseInt(value) <= maximum);
         quantity.setValue(Integer.toString(sets));
         Button less = button(x, 123, 18, Component.literal("-"), () -> quantity.setValue(Integer.toString(sets - 1)), true);
-        Button more = button(x + 54, 123, 18, Component.literal("+"), () -> quantity.setValue(Integer.toString(sets + 1)), true);
-        Button add = button(x, 144, detailWidth(), text("cart_add"), () -> send("cart add " + selected + " " + sets), true);
+        Button more = button(x + 26 + fieldWidth, 123, 18, Component.literal("+"), () -> quantity.setValue(Integer.toString(sets + 1)), true);
+        Button add = button(x, 144, detailWidth(), text(view.buyback() ? "sell_button" : "cart_add"),
+                () -> send((view.buyback() ? "sell " : "cart add ") + selected + " " + sets), true);
         Button builder = row.builder() ? button(x, 165, detailWidth(), text("send_builder"),
                 () -> send("deliver " + selected + " " + sets), true) : null;
         Runnable update = () -> {
@@ -309,6 +344,8 @@ public final class TicketScreen extends Screen {
         return amount > 0 && amount <= Math.min(view.balance(), 12_800);
     }
 
+    // Widget helpers and server commands
+
     private void action(int x, int y, int buttonWidth, String label, String command, boolean enabled) {
         button(x, y, buttonWidth, text(label), () -> send(command), enabled);
     }
@@ -324,6 +361,8 @@ public final class TicketScreen extends Screen {
             minecraft.getConnection().sendCommand("onionticket " + view.token() + " " + action);
         }
     }
+
+    // Panel rendering and tooltips
 
     @Override
     public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
@@ -358,11 +397,14 @@ public final class TicketScreen extends Screen {
     private void drawOffers(GuiGraphics graphics) {
         int x = left + divider + 6;
         if (view.rows().isEmpty()) {
-            graphics.drawWordWrap(font, text(!view.search().isEmpty() ? "no_search" : view.colony() ? "no_colony_orders" : "empty"),
+            graphics.drawWordWrap(font, text(!view.search().isEmpty() ? "no_search" : view.colony() ? "no_colony_orders" : view.buyback() ? "buyback_empty" : view.merchant() ? "merchant_empty" : "empty"),
                     left + 10, top + 78, divider - 22, MUTED);
         }
         if (selected < 0) {
-            Component hint = view.picker() ? text("select_building") : view.colony() ? view.orderName() : text("select_offer");
+            Component hint = view.picker() ? text("select_building") : view.colony() ? view.orderName() : text(view.buyback() ? "select_buyback" : "select_offer");
+            if (view.merchant() && view.visitDaysLeft() > 0) {
+                hint = text("merchant_visit", view.merchantName(), view.visitDaysLeft());
+            }
             graphics.drawWordWrap(font, hint, x, top + 78, detailWidth(), MUTED);
             if (view.colony() && !view.picker() && view.orderPrice() > 0) {
                 graphics.drawWordWrap(font, text("order_total", view.orderPrice()), x, top + 110, detailWidth(), AMBER);
@@ -371,6 +413,17 @@ public final class TicketScreen extends Screen {
         }
         var row = view.rows().get(selected);
         drawItemName(graphics, row.stack(), x, top + 77);
+        if (view.buyback()) {
+            drawDetail(graphics, text("sell_rate", row.price()), 98, MUTED);
+            drawDetail(graphics, row.needed() < 0 ? text("sell_unlimited") : text("sell_left", row.needed()), 111, MUTED);
+            if (row.maxSets() > 0) {
+                drawDetail(graphics, text("sell_total", row.price() * sets), 166, AMBER);
+            }
+            return;
+        }
+        if (view.merchant()) {
+            drawDetail(graphics, row.needed() < 0 ? text("merchant_unlimited") : text("merchant_stock", row.needed()), 166, MUTED);
+        }
         drawDetail(graphics, text("per_set", row.quantity(), row.price()), 98, MUTED);
         drawDetail(graphics, row.price() == 0 ? text("not_for_sale")
                 : text("total", row.quantity() * sets, row.price() * sets), 111, AMBER);
@@ -432,6 +485,8 @@ public final class TicketScreen extends Screen {
     private static Component text(String key, Object... args) {
         return Component.translatable("ticket.onionsshopcoins." + key, CoinText.groupedArguments(args));
     }
+
+    // Kiosk buttons and item rows
 
     private class MachineButton extends Button {
         MachineButton(int x, int y, int width, int height, Component label, OnPress press) {

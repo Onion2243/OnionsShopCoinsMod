@@ -15,11 +15,14 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.WeakHashMap;
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.arguments.UuidArgument;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.ServerGamePacketListenerImpl;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.LivingEntity;
@@ -28,35 +31,58 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
+import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 import net.neoforged.neoforge.items.ItemHandlerHelper;
 import net.neoforged.neoforge.common.util.FakePlayer;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 public final class BountyBoard {
     private static final int MAX_POSTS = BountyView.LIMIT;
+    private static final int DAILY_COUNT = 8;
+    private static final int DAILY_BUNDLES = 2;
     private static final Map<ServerPlayer, View> VIEWS = new WeakHashMap<>();
+    private static final Map<ServerGamePacketListenerImpl, BountyView.PinSelection> TRACKING = new WeakHashMap<>();
 
     private record View(UUID token, String dimension, BlockPos board, Direction facing, long day,
                         List<BountyData.Claim> posts, List<BountyData.Claim> accepted, List<UUID> playerPosts,
-                        List<OneTimeBounties.Quest> oneTime, ItemStack sample) {}
+                        List<OneTimeBounties.Quest> oneTime, List<UUID> pvpTargets, ItemStack sample) {}
 
-    private static final int DAILY_COUNT = 8;
+    // Board commands
 
     public static void registerCommands(RegisterCommandsEvent event) {
         event.getDispatcher().register(Commands.literal("onionbounty")
                 .then(Commands.argument("view", StringArgumentType.word())
                         .then(Commands.literal("abandon")
-                                .then(Commands.argument("claim", IntegerArgumentType.integer(0, BountyView.CLAIM_LIMIT - 1))
+                                .then(Commands.argument("claim", IntegerArgumentType.integer(0, BountyView.ACCEPTED_LIMIT - 1))
                                         .executes(ctx -> update(ctx.getSource().getPlayerOrException(),
                                                 StringArgumentType.getString(ctx, "view"),
                                                 IntegerArgumentType.getInteger(ctx, "claim")))))
                         .then(Commands.literal("turnin")
-                                .then(Commands.argument("claim", IntegerArgumentType.integer(0, BountyView.CLAIM_LIMIT - 1))
+                                .then(Commands.argument("claim", IntegerArgumentType.integer(0, BountyView.ACCEPTED_LIMIT - 1))
                                         .executes(ctx -> turnIn(ctx.getSource().getPlayerOrException(),
                                                 StringArgumentType.getString(ctx, "view"),
                                                 IntegerArgumentType.getInteger(ctx, "claim")))))
                         .then(Commands.literal("refresh").executes(ctx -> update(ctx.getSource().getPlayerOrException(),
                                 StringArgumentType.getString(ctx, "view"), -1)))
+                        .then(Commands.literal("automation").executes(ctx -> automation(
+                                ctx.getSource().getPlayerOrException(), StringArgumentType.getString(ctx, "view"), false)))
+                        .then(Commands.literal("rewards").executes(ctx -> automation(
+                                ctx.getSource().getPlayerOrException(), StringArgumentType.getString(ctx, "view"), true)))
+                        .then(Commands.literal("supplies").executes(ctx -> requestSupplies(
+                                ctx.getSource().getPlayerOrException(), StringArgumentType.getString(ctx, "view"))))
+                        .then(Commands.literal("hunt")
+                                .then(Commands.literal("post")
+                                        .then(Commands.argument("target", UuidArgument.uuid())
+                                                .then(Commands.argument("amount", IntegerArgumentType.integer(1, BountyView.MAX_REWARD))
+                                                        .executes(ctx -> postHunt(ctx.getSource().getPlayerOrException(),
+                                                                StringArgumentType.getString(ctx, "view"),
+                                                                UuidArgument.getUuid(ctx, "target"),
+                                                                IntegerArgumentType.getInteger(ctx, "amount"))))))
+                                .then(Commands.literal("cancel")
+                                        .then(Commands.argument("row", IntegerArgumentType.integer(0, MAX_POSTS - 1))
+                                                .executes(ctx -> cancelHunt(ctx.getSource().getPlayerOrException(),
+                                                        StringArgumentType.getString(ctx, "view"),
+                                                        IntegerArgumentType.getInteger(ctx, "row"))))))
                         .then(Commands.literal("quest")
                                 .then(Commands.argument("row", IntegerArgumentType.integer(0, KioskSettings.QUEST_LIMIT - 1))
                                         .executes(ctx -> turnInQuest(ctx.getSource().getPlayerOrException(),
@@ -82,6 +108,8 @@ public final class BountyBoard {
                                         IntegerArgumentType.getInteger(ctx, "row"))))));
     }
 
+    // Board views and pinned progress
+
     static void open(ServerPlayer player, BlockPos board, Direction facing) {
         if (!player.isSpectator()) {
             show(player, board, facing, true, Component.empty());
@@ -98,7 +126,7 @@ public final class BountyBoard {
         data.claims.values().forEach(claims -> claims.forEach(claim -> claimed.add(claim.recipient())));
 
         var settings = KioskSettings.bountyOptions();
-        List<BountyData.Claim> posts = dailyPosts(player, board, facing, day, data, claimed, settings);
+        List<BountyData.Claim> posts = dailyPosts(player.serverLevel(), board, facing, day, data, claimed, settings);
         List<LivingEntity> nearby = settings.colonyRequests()
                 ? new ArrayList<>(MineColoniesOrders.colonyCitizens(player, board)) : new ArrayList<>();
         nearby.sort(Comparator.comparingDouble(entity -> entity.distanceToSqr(Vec3.atCenterOf(board))));
@@ -125,57 +153,131 @@ public final class BountyBoard {
                 var action = owner ? (bounty.delivered() ? BountyView.Action.COLLECT : BountyView.Action.CANCEL)
                         : BountyView.Action.FULFILL;
                 playerRequests.add(new BountyView.Request(bounty.name(), bounty.item(), bounty.quantity(),
-                        bounty.reward(), false, false, action));
+                        bounty.reward(), false, false, action)
+                        .withRequirements("player/" + id, List.of(bounty.item().copyWithCount(bounty.quantity())), List.of()));
             }
         });
         ItemStack sample = player.getMainHandItem().copyWithCount(1);
         var oneTime = OneTimeBounties.available(player, accounts, settings);
+        List<UUID> pvpTargets = new ArrayList<>();
+        List<BountyView.Request> pvp = new ArrayList<>();
+        accounts.pvp.active.forEach((target, hunt) -> {
+            boolean owner = hunt.poster().equals(player.getUUID());
+            if (settings.pvpBounties() || owner) {
+                pvpTargets.add(target);
+                pvp.add(new BountyView.Request(hunt.targetName(), new ItemStack(Items.PLAYER_HEAD), 1,
+                        hunt.reward(), false, false, owner ? BountyView.Action.CANCEL : BountyView.Action.NONE)
+                        .withRequirements("hunt/" + target, List.of(), List.of()));
+            }
+        });
         View view = new View(UUID.randomUUID(), dimension(player), board.immutable(), facing, day,
-                List.copyOf(posts), active, playerPosts, oneTime, sample);
+                List.copyOf(posts), active, playerPosts, oneTime, pvpTargets, sample);
         VIEWS.put(player, view);
         if (!(player instanceof FakePlayer)) {
             PacketDistributor.sendToPlayer(player, new BountyView(view.token(), open,
                     oneTime.stream().map(OneTimeBounties.Quest::row).toList(),
                     posts.stream().map(claim -> request(player, claim, settings)).toList(),
                     active.stream().map(claim -> request(player, claim, settings)).toList(), playerRequests, sample,
-                    accounts.balance(player.getUUID()), status));
+                    accounts.balance(player.getUUID()), status, automationState(data, view, player),
+                    !accounts.orders(player, board).isEmpty(), settings.pvpBounties(), pvp));
         }
+    }
+
+    static void trackPins(ServerPlayer player, BountyView.PinSelection selection) {
+        if (selection.keys().isEmpty()) {
+            TRACKING.remove(player.connection);
+        } else {
+            TRACKING.put(player.connection, selection);
+        }
+    }
+
+    public static void syncTracked(PlayerTickEvent.Post event) {
+        if (!(event.getEntity() instanceof ServerPlayer player) || player.tickCount % 20 != 0) {
+            return;
+        }
+        var selection = TRACKING.get(player.connection);
+        if (selection == null) {
+            return;
+        }
+        long day = day(player);
+        var settings = KioskSettings.bountyOptions();
+        var active = BountyData.get(player).claims(player.getUUID()).stream()
+                .filter(claim -> claim.day() == day && selection.keys().contains(trackingKey(claim)))
+                .map(claim -> request(player, claim, settings)).toList();
+        PacketDistributor.sendToPlayer(player, new BountyView.Tracking(selection.revision(), day, active));
+    }
+
+    private static String trackingKey(BountyData.Claim claim) {
+        return claim.recipient() + "/" + claim.day();
     }
 
     private static BountyView.Request request(ServerPlayer player, BountyData.Claim claim, KioskSettings.BountyOptions settings) {
         String name = claim.name();
         return new BountyView.Request(name.length() <= 256 ? name : name.substring(0, 256),
                 claim.wanted(), claim.remaining(), claim.reward(), !claim.workKey().isEmpty(),
-                !claim.workKey().isEmpty() && settings.colonistDelivery(), BountyView.Action.NONE, BountyRewards.resolve(player, claim.itemRewards()));
+                !claim.workKey().isEmpty() && settings.colonistDelivery(), BountyView.Action.NONE,
+                BountyRewards.resolve(player.level(), claim.itemRewards()))
+                .withRequirements(trackingKey(claim), claim.requirements(),
+                        BountyAutomation.deposited(player, claim));
     }
 
-    private static List<BountyData.Claim> dailyPosts(ServerPlayer player, BlockPos board, Direction facing,
-                                                    long day, BountyData data, Set<UUID> claimed,
-                                                    KioskSettings.BountyOptions settings) {
-        String dimension = dimension(player);
+    // Repeatable and colony listings
+
+    static List<BountyData.Claim> dailyPosts(ServerLevel level, BlockPos board, Direction facing,
+                                            long day, BountyData data, Set<UUID> claimed,
+                                            KioskSettings.BountyOptions settings) {
+        String dimension = level.dimension().location().toString();
         var pool = settings.repeatableBounties();
         List<BountyData.Claim> posts = new ArrayList<>();
         if (pool.isEmpty()) {
             return posts;
         }
-        int start = Math.floorMod(day * 5, pool.size());
-        int slot = 0;
-        for (int offset = 0; offset < pool.size() && slot < DAILY_COUNT; offset++) {
-            var request = pool.get((start + offset) % pool.size());
-            var item = BuiltInRegistries.ITEM.get(request.item());
-            if (item == Items.AIR || !item.isEnabled(player.level().enabledFeatures())
-                    || BountyRewards.resolve(player, request.rewards()).isEmpty()) {
-                continue;
-            }
-            ItemStack wanted = new ItemStack(item);
-            if (request.quantity() > BountyView.maxQuantity(wanted)) {
-                continue;
-            }
-            UUID id = UUID.nameUUIDFromBytes(("onionsshopcoins:daily/" + dimension + "/" + board.asLong() + "/" + slot++)
-                    .getBytes(StandardCharsets.UTF_8));
+        // Skip building item stacks when every slot has already been claimed or completed.
+        UUID[] openSlots = new UUID[DAILY_COUNT];
+        boolean hasOpenSlot = false;
+        String slotPrefix = "onionsshopcoins:daily/" + dimension + "/" + board.asLong() + "/";
+        for (int slot = 0; slot < DAILY_COUNT; slot++) {
+            UUID id = UUID.nameUUIDFromBytes((slotPrefix + slot).getBytes(StandardCharsets.UTF_8));
             if (!claimed.contains(id) && data.fulfilled.getOrDefault(id, -1L) != day) {
-                posts.add(new BountyData.Claim(id, request.title(), dimension, board.immutable(), facing,
-                        day, "", wanted, request.quantity(), 0, request.rewards()));
+                openSlots[slot] = id;
+                hasOpenSlot = true;
+            }
+        }
+        if (!hasOpenSlot) {
+            return posts;
+        }
+
+        int start = Math.floorMod(day * 5, pool.size());
+        List<BountyData.Claim> singles = new ArrayList<>();
+        List<BountyData.Claim> bundles = new ArrayList<>();
+        for (int offset = 0; offset < pool.size(); offset++) {
+            var request = pool.get((start + offset) % pool.size());
+            var group = request.requirements().size() > 1 ? bundles : singles;
+            if (group.size() == DAILY_COUNT) {
+                continue;
+            }
+            var requirements = OneTimeBounties.resolveRequirements(level, request);
+            if (requirements.isEmpty()
+                    || BountyRewards.resolve(level, request.rewards()).size() != request.rewards().size()) {
+                continue;
+            }
+            ItemStack wanted = requirements.getFirst();
+            group.add(new BountyData.Claim(null, request.title(), dimension, board.immutable(), facing,
+                    day, "", wanted.copyWithCount(1), wanted.getCount(), request.coins(), request.rewards(),
+                    requirements.subList(1, requirements.size()), 0));
+            if (singles.size() >= DAILY_COUNT - DAILY_BUNDLES && bundles.size() >= DAILY_BUNDLES) {
+                break;
+            }
+        }
+        int bundleCount = Math.min(bundles.size(), Math.max(DAILY_BUNDLES, DAILY_COUNT - singles.size()));
+        int singleCount = Math.min(singles.size(), DAILY_COUNT - bundleCount);
+        for (int slot = 0; slot < singleCount + bundleCount; slot++) {
+            UUID id = openSlots[slot];
+            if (id != null) {
+                var request = slot < singleCount ? singles.get(slot) : bundles.get(slot - singleCount);
+                posts.add(new BountyData.Claim(id, request.name(), dimension, board.immutable(), facing,
+                        day, "", request.wanted(), request.remaining(), request.reward(), request.itemRewards(),
+                        request.extraRequirements(), 0));
             }
         }
         return posts;
@@ -196,6 +298,8 @@ public final class BountyBoard {
         return null;
     }
 
+    // Session validation and bounty actions
+
     private static View validate(ServerPlayer player, String token) {
         View view = VIEWS.get(player);
         if (view == null || !view.token().toString().equals(token)) {
@@ -206,11 +310,59 @@ public final class BountyBoard {
                 || !TicketBlocks.boardAssembled(player.level(), view.board(), view.facing())) {
             if (!(player instanceof FakePlayer)) {
                 PacketDistributor.sendToPlayer(player, new BountyView(view.token(), false, List.of(), List.of(), List.of(),
-                        List.of(), ItemStack.EMPTY, 0, message("stale")));
+                        List.of(), ItemStack.EMPTY, 0, message("stale"), BountyView.Automation.OFF, false,
+                        false, List.of()));
             }
             return null;
         }
         return view;
+    }
+
+    private static int postHunt(ServerPlayer player, String token, UUID target, int reward) {
+        View view = validate(player, token);
+        if (view == null) {
+            return 0;
+        }
+        return report(player, view, PvpBounties.post(player, target, reward), true);
+    }
+
+    private static int cancelHunt(ServerPlayer player, String token, int index) {
+        View view = validate(player, token);
+        if (view == null || index >= view.pvpTargets().size()) {
+            return 0;
+        }
+        TicketAccounts accounts = TicketAccounts.get(player);
+        return report(player, view, accounts.pvp.cancel(accounts, player, view.pvpTargets().get(index)), true);
+    }
+
+    private static BountyView.Automation automationState(BountyData data, View view, ServerPlayer player) {
+        UUID owner = data.automation.get(new BountyData.Board(view.dimension(), view.board(), view.facing()));
+        return owner == null ? BountyView.Automation.OFF
+                : owner.equals(player.getUUID()) ? BountyView.Automation.ON : BountyView.Automation.OTHER_OWNER;
+    }
+
+    private static int automation(ServerPlayer player, String token, boolean collect) {
+        View view = validate(player, token);
+        if (view == null) {
+            return 0;
+        }
+        Component status = collect ? TicketMachine.collectOutput(player, view.board())
+                : BountyAutomation.toggle(player, new BountyData.Board(view.dimension(), view.board(), view.facing()));
+        return report(player, view, status, true);
+    }
+
+    private static int requestSupplies(ServerPlayer player, String token) {
+        View view = validate(player, token);
+        if (view == null) {
+            return 0;
+        }
+        var board = new BountyData.Board(view.dimension(), view.board(), view.facing());
+        return report(player, view, BountyAutomation.requestSupplies(player, board), true);
+    }
+
+    static Component rewardMessage(int coins, List<ItemStack> items) {
+        return items.isEmpty() ? message("complete", coins)
+                : coins == 0 ? message("complete_items") : message("complete_mixed", coins);
     }
 
     private static int accept(ServerPlayer player, String token, int index) {
@@ -301,6 +453,8 @@ public final class BountyBoard {
         return 1;
     }
 
+    // Board and colonist turn-ins
+
     private static int turnIn(ServerPlayer player, String token, int index) {
         View view = validate(player, token);
         if (view == null) {
@@ -351,22 +505,27 @@ public final class BountyBoard {
     }
 
     private static Component complete(ServerPlayer player, BountyData data, BountyData.Claim claim) {
-        if (!claim.itemRewards().isEmpty()) {
-            var rewards = BountyRewards.resolve(player, claim.itemRewards());
-            if (rewards.isEmpty()) {
+        if (claim.workKey().isEmpty()) {
+            var rewards = BountyRewards.resolve(player.level(), claim.itemRewards());
+            if (rewards.size() != claim.itemRewards().size()) {
                 return message("reward_unavailable");
             }
-            if (BountyInventory.availableItems(player, claim.wanted()) < claim.remaining()) {
-                return message("missing", claim.remaining(), claim.wanted().getHoverName());
+            ItemStack missing = BountyInventory.missing(player, claim.requirements());
+            if (!missing.isEmpty()) {
+                return message("missing", missing.getCount(), missing.getHoverName());
             }
-            if (!BountyInventory.exchange(player, claim.wanted(), claim.remaining(), rewards)) {
+            TicketAccounts accounts = TicketAccounts.get(player);
+            if (claim.reward() > Long.MAX_VALUE - accounts.balance(player.getUUID())) {
+                return TicketMachine.message("balance_limit");
+            }
+            if (!BountyInventory.exchange(player, claim.requirements(), rewards)) {
                 return message("reward_space");
             }
             data.remove(player.getUUID(), claim);
             data.fulfilled.put(claim.recipient(), claim.day());
             data.setDirty();
-            TicketAccounts.get(player).record(player, "bounty_items", claim.name(), 0, claim.remaining());
-            return message("complete_items");
+            accounts.creditBounty(player.getUUID(), claim.name(), claim.totalRemaining(), claim.reward());
+            return rewardMessage(claim.reward(), rewards);
         }
         long balance = TicketAccounts.get(player).balance(player.getUUID());
         if (claim.reward() > Long.MAX_VALUE - balance) {
@@ -424,7 +583,7 @@ public final class BountyBoard {
                 && data.claims.values().stream().flatMap(List::stream).noneMatch(claim -> claim.recipient().equals(recipient));
     }
 
-    private static long day(ServerPlayer player) {
+    static long day(ServerPlayer player) {
         return player.serverLevel().getServer().overworld().getDayTime() / 24000;
     }
 

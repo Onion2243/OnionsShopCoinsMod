@@ -1,21 +1,50 @@
 {
+  "Daily Shop Purchase Limit": 0,
   "Shop Offers": [
     {
       "Item": "ars_nouveau:source_gem",
       "Items per Purchase": 4,
-      "Coin Price": 12
+      "Coin Price": 12,
+      "Daily Purchase Limit": 64
     },
     {
       "Item": "irons_spellbooks:arcane_essence",
       "Items per Purchase": 4,
-      "Coin Price": 16
+      "Coin Price": 16,
+      "Daily Purchase Limit": 0
     },
     {
       "Item": "occultism:spirit_attuned_gem",
       "Items per Purchase": 1,
-      "Coin Price": 20
+      "Coin Price": 20,
+      "Daily Purchase Limit": 0
     }
   ],
+  "Buyback Offers": [
+    { "Item": "minecraft:wheat", "Coins per Item": 2, "Daily Sell Limit": 32 },
+    { "Item": "minecraft:rotten_flesh", "Coins per Item": 1, "Daily Sell Limit": 0 }
+  ],
+  "Traveling Merchants": {
+    "Days per Visit": 3,
+    "Rotation": [
+      {
+        "ID": "onionsshopcoins:trail_supplier",
+        "Name": "Trail Supplier",
+        "Offers": [
+          { "Item": "minecraft:torch", "Items per Purchase": 16, "Coin Price": 12, "Stock per Visit": 128 },
+          { "Item": "minecraft:bread", "Items per Purchase": 4, "Coin Price": 16, "Stock per Visit": 64 }
+        ]
+      },
+      {
+        "ID": "onionsshopcoins:arcane_trader",
+        "Name": "Arcane Trader",
+        "Offers": [
+          { "Item": "minecraft:amethyst_shard", "Items per Purchase": 4, "Coin Price": 24, "Stock per Visit": 48 },
+          { "Item": "ars_nouveau:source_gem", "Items per Purchase": 4, "Coin Price": 16, "Stock per Visit": 64 }
+        ]
+      }
+    ]
+  },
   "MineColonies": {
     "Enable Building Orders": true,
     "Price per Item": {}
@@ -23,6 +52,7 @@
   "Bounty Board": {
     "Enable MineColonies Requests": true,
     "Deliver Colony Requests to Colonists": true,
+    "Enable PvP Bounties": false,
     "One-Time Bounties": [
       {
         "ID": "onionsshopcoins:firewood",
@@ -39,6 +69,29 @@
       }
     ],
     "Repeatable Bounties": [
+      {
+        "ID": "onionsshopcoins:daily_builder_supplies",
+        "Title": "Builder's Supplies",
+        "Requirements": [
+          { "Item": "minecraft:oak_log", "Quantity": 24 },
+          { "Item": "minecraft:bricks", "Quantity": 16 },
+          { "Item": "minecraft:glass", "Quantity": 16 }
+        ],
+        "Coin Rewards": 160
+      },
+      {
+        "ID": "onionsshopcoins:daily_village_provisions",
+        "Title": "Village Provisions",
+        "Requirements": [
+          { "Item": "minecraft:bread", "Quantity": 12 },
+          { "Item": "minecraft:carrot", "Quantity": 24 },
+          { "Item": "minecraft:cooked_beef", "Quantity": 8 }
+        ],
+        "Item Rewards": [
+          { "Item": "onionsshopcoins:coin_value_100", "Count": 1 },
+          { "Item": "onionsshopcoins:coin_value_ten", "Count": 4 }
+        ]
+      },
       {
         "ID": "onionsshopcoins:daily_bread",
         "Title": "Bread",

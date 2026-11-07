@@ -1,13 +1,13 @@
 package com.onion.onionshopcoins.ticket;
 
-import com.onion.onionshopcoins.CoinText;
-
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
-import com.onion.onionshopcoins.item.ModItems;
+import com.onion.onionshopcoins.CoinText;
 import com.onion.onionshopcoins.item.CoinPouchItem;
+import com.onion.onionshopcoins.item.ModItems;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -51,20 +51,28 @@ public final class TicketMachine {
 
     private record Quote(String key, ItemStack stack, long price, int needed) {
         boolean matches(Offer offer) {
-            return key.equals(offer.key()) && price == offer.price() && needed == offer.needed() && ItemStack.matches(stack, offer.stack());
+            return key.equals(offer.key()) && price == offer.price()
+                    && (key.startsWith("merchant/") || needed == offer.needed())
+                    && ItemStack.matches(stack, offer.stack());
         }
     }
 
-    private record CartLine(boolean colony, Quote quote, int sets) {
+    private record CartLine(Market market, Quote quote, int sets) {
         TicketView.CartRow row() {
             return new TicketView.CartRow(quote.stack().copyWithCount(1), quote.stack().getCount() * sets,
                     quote.price() * sets);
         }
     }
 
+    private enum Market { SHOP, COLONY, BUYBACK, MERCHANT }
+
     private record Session(UUID token, ResourceKey<Level> dimension, BlockPos pos, long expiresAt,
-                           int page, boolean colony, String search, String order, List<Quote> visible,
-                           List<String> orderChoices, List<Quote> entireOrder, List<CartLine> cart) {}
+                           int page, Market market, String search, String order, List<Quote> visible,
+                           List<String> orderChoices, List<Quote> entireOrder, List<CartLine> cart) {
+        boolean colony() { return market == Market.COLONY; }
+    }
+
+    // Kiosk commands
 
     public static void registerCommands(RegisterCommandsEvent event) {
         event.getDispatcher().register(Commands.literal(COMMAND)
@@ -89,7 +97,7 @@ public final class TicketMachine {
                                     if (session == null) {
                                         return 0;
                                     }
-                                    show(player, session.pos(), IntegerArgumentType.getInteger(ctx, "page"), session.colony(), session.search(), session.order(), false, Component.empty());
+                                    show(player, session.pos(), IntegerArgumentType.getInteger(ctx, "page"), session.market(), session.search(), session.order(), false, Component.empty());
                                     return 1;
                                 })))
                         .then(Commands.literal("search")
@@ -122,8 +130,20 @@ public final class TicketMachine {
                             Session session = validate(player, StringArgumentType.getString(ctx, "session"));
                             return session == null ? 0 : sendToWarehouse(player, session);
                         }))
-                        .then(tabAction("catalog", false))
-                        .then(tabAction("import", true))
+                        .then(tabAction("catalog", Market.SHOP))
+                        .then(tabAction("import", Market.COLONY))
+                        .then(tabAction("buyback", Market.BUYBACK))
+                        .then(tabAction("merchant", Market.MERCHANT))
+                        .then(Commands.literal("sell")
+                                .then(Commands.argument("row", IntegerArgumentType.integer(0, PAGE_SIZE - 1))
+                                        .then(Commands.argument("quantity", IntegerArgumentType.integer(1, BountyView.MAX_QUANTITY))
+                                                .executes(ctx -> {
+                                                    ServerPlayer player = ctx.getSource().getPlayerOrException();
+                                                    Session session = validate(player, StringArgumentType.getString(ctx, "session"));
+                                                    return session == null ? 0 : sell(player, session,
+                                                            IntegerArgumentType.getInteger(ctx, "row"),
+                                                            IntegerArgumentType.getInteger(ctx, "quantity"));
+                                                }))))
                         .then(cartCommands())
                         .then(offerAction("buy", false))
                         .then(offerAction("deliver", true))));
@@ -161,15 +181,15 @@ public final class TicketMachine {
                 }));
     }
 
-    // Switches between the configured shop and an import of live builder resource lists.
-    private static LiteralArgumentBuilder<CommandSourceStack> tabAction(String action, boolean colony) {
+    // Open a market with its default page and search.
+    private static LiteralArgumentBuilder<CommandSourceStack> tabAction(String action, Market market) {
         return Commands.literal(action).executes(ctx -> {
             ServerPlayer player = ctx.getSource().getPlayerOrException();
             Session session = validate(player, StringArgumentType.getString(ctx, "session"));
             if (session == null) {
                 return 0;
             }
-            show(player, session.pos(), 0, colony, "", "", false, Component.empty());
+            show(player, session.pos(), 0, market, "", "", false, Component.empty());
             return 1;
         });
     }
@@ -179,7 +199,7 @@ public final class TicketMachine {
         if (session == null || query.length() > 64) {
             return 0;
         }
-        show(player, session.pos(), 0, session.colony(), query.strip(), session.order(), false, Component.empty());
+        show(player, session.pos(), 0, session.market(), query.strip(), session.order(), false, Component.empty());
         return 1;
     }
 
@@ -201,9 +221,10 @@ public final class TicketMachine {
         return session == null ? 0 : buy(player, session, row, sets, deliver);
     }
 
-    // Opens the shop and keeps its quoted offers tied to this player and machine.
+    // Views, sessions, and server-side offer quotes
+
     static void open(ServerPlayer player, BlockPos pos) {
-        show(player, pos, 0, false, "", "", true, Component.empty());
+        show(player, pos, 0, Market.SHOP, "", "", true, Component.empty());
     }
 
     private static int selectOrder(ServerPlayer player, String token, int row) {
@@ -211,27 +232,34 @@ public final class TicketMachine {
         if (session == null || row >= session.orderChoices().size()) {
             return 0;
         }
-        show(player, session.pos(), 0, true, "", session.orderChoices().get(row), false, Component.empty());
+        show(player, session.pos(), 0, Market.COLONY, "", session.orderChoices().get(row), false, Component.empty());
         return 1;
     }
 
-    private static void show(ServerPlayer player, BlockPos pos, int requestedPage, boolean colony,
+    private static void show(ServerPlayer player, BlockPos pos, int requestedPage, Market market,
                              String search, String order, boolean open, Component status) {
-        List<Offer> available = offers(player, pos, colony);
+        boolean colony = market == Market.COLONY;
+        var visit = market == Market.MERCHANT ? TicketCatalog.merchant(player) : null;
+        List<Offer> available = visit == null ? offers(player, pos, market) : visit.offers();
         boolean picker = colony && order.isEmpty();
         List<Offer> entire = colony && !picker
                 ? available.stream().filter(offer -> order.equals(offer.order())).toList() : List.of();
+        String query = search.toLowerCase(Locale.ROOT);
         List<Offer> entries;
         if (picker) {
             Map<String, Offer> grouped = new LinkedHashMap<>();
             for (Offer offer : available) {
-                if (offer.group().getString().toLowerCase(Locale.ROOT).contains(search.toLowerCase(Locale.ROOT))) {
+                if (offer.group().getString().toLowerCase(Locale.ROOT).contains(query)) {
                     grouped.putIfAbsent(offer.order(), offer);
                 }
             }
             entries = List.copyOf(grouped.values());
         } else {
-            entries = (colony ? entire : available).stream().filter(offer -> matchesSearch(offer, search)).toList();
+            entries = colony ? entire : available;
+            if (!query.isEmpty()) {
+                String[] terms = query.split("\\s+");
+                entries = entries.stream().filter(offer -> matchesSearch(offer, terms)).toList();
+            }
         }
 
         int lastPage = Math.max(0, (entries.size() - 1) / PAGE_SIZE);
@@ -242,7 +270,7 @@ public final class TicketMachine {
         List<CartLine> cart = previous != null && previous.dimension().equals(player.level().dimension())
                 && previous.pos().equals(pos) ? previous.cart() : new ArrayList<>();
         Session session = new Session(UUID.randomUUID(), player.level().dimension(), pos.immutable(),
-                player.serverLevel().getGameTime() + 6000, page, colony, search, order,
+                player.serverLevel().getGameTime() + 6000, page, market, search, order,
                 picker ? List.of() : visible.stream().map(Offer::quote).toList(),
                 picker ? visible.stream().map(Offer::order).toList() : List.of(),
                 entire.stream().filter(offer -> offer.price() > 0).map(Offer::quote).toList(), cart);
@@ -260,15 +288,16 @@ public final class TicketMachine {
         long orderPrice = totalPrice(entire);
         if (!(player instanceof FakePlayer)) {
             PacketDistributor.sendToPlayer(player, new TicketView(session.token(), accounts.balance(player.getUUID()),
-                    page, lastPage, colony, open, WarAndTaxes.coinsEnabled(player), pending, search, rows, status,
+                    page, lastPage, colony, market == Market.BUYBACK, open, WarAndTaxes.coinsEnabled(player), pending, search, rows, status,
                     picker, orderName, orderPrice, !entire.isEmpty() && entire.getFirst().builderInventory() != null,
                     pending > 0 && MineColoniesOrders.warehouse(player, chute) != null, accounts.history(player),
-                    cart.stream().map(CartLine::row).toList()));
+                    cart.stream().map(CartLine::row).toList(), market == Market.MERCHANT,
+                    visit == null ? Component.empty() : visit.name(), visit == null ? 0 : visit.daysLeft()));
         }
     }
 
     private static void refresh(ServerPlayer player, Session session, Component status) {
-        show(player, session.pos(), session.page(), session.colony(), session.search(), session.order(), false, status);
+        show(player, session.pos(), session.page(), session.market(), session.search(), session.order(), false, status);
     }
 
     private static Session validate(ServerPlayer player, String token) {
@@ -285,11 +314,12 @@ public final class TicketMachine {
         return null;
     }
 
+    // Wallet deposits and withdrawals
+
     private static int deposit(ServerPlayer player, Session session) {
         TicketAccounts accounts = TicketAccounts.get(player);
         long balance = accounts.balance(player.getUUID());
         Inventory inventory = player.getInventory();
-        List<Coin> coins = coins();
         List<Integer> coinSlots = new ArrayList<>();
         List<ItemStack> pouches = new ArrayList<>();
         long deposited = 0;
@@ -302,12 +332,10 @@ public final class TicketMachine {
                 pouches.add(stack);
                 continue;
             }
-            for (Coin coin : coins) {
-                if (stack.is(coin.item())) {
-                    deposited += (long) coin.value() * stack.getCount();
-                    coinSlots.add(slot);
-                    break;
-                }
+            int value = CoinPouchItem.coinValue(stack);
+            if (value > 0) {
+                deposited += (long) value * stack.getCount();
+                coinSlots.add(slot);
             }
         }
         if (player.getOffhandItem().is(ModItems.COIN_POUCH.get())) {
@@ -349,12 +377,14 @@ public final class TicketMachine {
         return purchase(player, session, amount, payout);
     }
 
+    // Purchases, buyback, and the cart
+
     private static int buy(ServerPlayer player, Session session, int row, int sets, boolean toBuilder) {
-        if (row >= session.visible().size()) {
+        if (session.market() == Market.BUYBACK || (toBuilder && !session.colony()) || row >= session.visible().size()) {
             return 0;
         }
         Quote quote = session.visible().get(row);
-        for (Offer current : offers(player, session.pos(), session.colony())) {
+        for (Offer current : offers(player, session.pos(), session.market())) {
             if (quote.matches(current) && sets <= current.maxSets()) {
                 Offer order = new Offer(current.key(), current.group(),
                         current.stack().copyWithCount(current.stack().getCount() * sets),
@@ -367,12 +397,41 @@ public final class TicketMachine {
         return 0;
     }
 
-    private static int addToCart(ServerPlayer player, Session session, int row, int sets) {
-        if (row >= session.visible().size()) {
+    // Revalidate the quote and quota before removing stock or crediting coins.
+    private static int sell(ServerPlayer player, Session session, int row, int quantity) {
+        if (session.market() != Market.BUYBACK || row >= session.visible().size()) {
             return 0;
         }
         Quote quote = session.visible().get(row);
-        Offer offer = findOffer(offers(player, session.pos(), session.colony()), quote);
+        Offer offer = TicketCatalog.buyback(player).stream()
+                .filter(current -> current.key().equals(quote.key()) && current.price() == quote.price())
+                .findFirst().orElse(null);
+        if (offer == null) {
+            refresh(player, session, message("changed"));
+            return 0;
+        }
+        if (quantity > offer.maxSets()) {
+            refresh(player, session, message("sell_unavailable"));
+            return 0;
+        }
+        TicketAccounts accounts = TicketAccounts.get(player);
+        long payout = offer.price() * quantity;
+        if (payout > Long.MAX_VALUE - accounts.balance(player.getUUID())) {
+            refresh(player, session, message("balance_limit"));
+            return 0;
+        }
+        BountyInventory.consume(player, offer.stack(), quantity);
+        accounts.sell(player, offer.stack(), quantity, payout);
+        refresh(player, session, message("sell_success", quantity, offer.stack().getHoverName(), payout));
+        return 1;
+    }
+
+    private static int addToCart(ServerPlayer player, Session session, int row, int sets) {
+        if (session.market() == Market.BUYBACK || row >= session.visible().size()) {
+            return 0;
+        }
+        Quote quote = session.visible().get(row);
+        Offer offer = findOffer(offers(player, session.pos(), session.market()), quote);
         if (offer == null || offer.price() <= 0) {
             refresh(player, session, message("changed"));
             return 0;
@@ -380,7 +439,7 @@ public final class TicketMachine {
         List<CartLine> cart = session.cart();
         for (int index = 0; index < cart.size(); index++) {
             CartLine line = cart.get(index);
-            if (line.colony() == session.colony() && line.quote().matches(offer)) {
+            if (line.market() == session.market() && line.quote().matches(offer)) {
                 return putCartLine(player, session, offer, index, line.sets() + sets);
             }
         }
@@ -397,7 +456,7 @@ public final class TicketMachine {
             refresh(player, session, message("cart_full"));
             return 0;
         }
-        CartLine line = new CartLine(session.colony(), offer.quote(), sets);
+        CartLine line = new CartLine(session.market(), offer.quote(), sets);
         if (index == cart.size()) {
             cart.add(line);
         } else {
@@ -412,17 +471,23 @@ public final class TicketMachine {
         if (cart.isEmpty()) {
             return 0;
         }
-        List<Offer> catalog = cart.stream().anyMatch(line -> !line.colony())
-                ? offers(player, session.pos(), false) : List.of();
-        List<Offer> colony = cart.stream().anyMatch(CartLine::colony)
-                ? offers(player, session.pos(), true) : List.of();
+        Map<Market, List<Offer>> markets = new EnumMap<>(Market.class);
+        var shop = cart.stream().anyMatch(line -> line.market() == Market.SHOP) ? TicketCatalog.shop(player) : null;
+        if (shop != null) {
+            markets.put(Market.SHOP, shop.offers());
+        }
         TicketAccounts accounts = TicketAccounts.get(player);
         long balance = accounts.balance(player.getUUID());
         long total = 0;
         List<TicketAccounts.Purchase> purchases = new ArrayList<>(cart.size());
+        List<ItemStack> catalogPurchases = new ArrayList<>();
+        long shopRemaining = shop == null ? 0 : shop.totalRemaining();
+        Map<ItemStack, String> merchantPurchases = new LinkedHashMap<>();
         // Recheck every quote before charging or adding anything to the chute.
         for (CartLine line : cart) {
-            Offer offer = findOffer(line.colony() ? colony : catalog, line.quote());
+            List<Offer> available = markets.computeIfAbsent(line.market(),
+                    market -> offers(player, session.pos(), market));
+            Offer offer = findOffer(available, line.quote());
             if (offer == null || offer.price() <= 0 || line.sets() > offer.maxSets()) {
                 refresh(player, session, message("cart_changed", line.quote().stack().getHoverName()));
                 return 0;
@@ -433,11 +498,30 @@ public final class TicketMachine {
             }
             long price = offer.price() * line.sets();
             total += price;
-            purchases.add(new TicketAccounts.Purchase(
-                    offer.stack().copyWithCount(offer.stack().getCount() * line.sets()), price));
+            ItemStack stack = offer.stack().copyWithCount(offer.stack().getCount() * line.sets());
+            if (line.market() == Market.SHOP) {
+                var item = BuiltInRegistries.ITEM.getKey(stack.getItem());
+                long left = shop.remaining().getOrDefault(item, Long.MAX_VALUE);
+                if (stack.getCount() > left) {
+                    refresh(player, session, message("daily_limit", stack.getHoverName()));
+                    return 0;
+                }
+                if (stack.getCount() > shopRemaining) {
+                    refresh(player, session, message("shop_daily_limit"));
+                    return 0;
+                }
+                shopRemaining -= stack.getCount();
+                shop.remaining().put(item, left - stack.getCount());
+                catalogPurchases.add(stack);
+            } else if (line.market() == Market.MERCHANT) {
+                merchantPurchases.put(stack, offer.order());
+            }
+            purchases.add(new TicketAccounts.Purchase(stack, price));
         }
         BlockPos chute = TicketBlocks.outputPos(player.level(), session.pos());
         accounts.purchaseBatch(player, chute, total, purchases);
+        catalogPurchases.forEach(stack -> accounts.countPurchase(player, stack));
+        merchantPurchases.forEach((stack, visit) -> accounts.countMerchantPurchase(visit, stack));
         cart.clear();
         refresh(player, session, message("cart_checked_out", purchases.size(), total));
         return 1;
@@ -456,15 +540,22 @@ public final class TicketMachine {
             return 0;
         }
         accounts.purchase(player, chute, offer.price(), offer.stack());
+        if (session.market() == Market.SHOP) {
+            accounts.countPurchase(player, offer.stack());
+        } else if (session.market() == Market.MERCHANT) {
+            accounts.countMerchantPurchase(offer.order(), offer.stack());
+        }
         refresh(player, session, message("output_pending"));
         return 1;
     }
+
+    // Output chute and colony delivery
 
     static void collect(ServerPlayer player, BlockPos chute) {
         player.sendSystemMessage(collectOutput(player, chute));
     }
 
-    private static Component collectOutput(ServerPlayer player, BlockPos chute) {
+    static Component collectOutput(ServerPlayer player, BlockPos chute) {
         TicketAccounts accounts = TicketAccounts.get(player);
         List<TicketAccounts.QueuedOrder> orders = accounts.orders(player, chute);
         if (orders.isEmpty()) {
@@ -511,7 +602,7 @@ public final class TicketMachine {
     }
 
     private static int fulfill(ServerPlayer player, Session session) {
-        List<Offer> current = offers(player, session.pos(), true).stream()
+        List<Offer> current = MineColoniesOrders.offers(player, session.pos()).stream()
                 .filter(offer -> offer.price() > 0 && session.order().equals(offer.order())).toList();
         if (session.entireOrder().isEmpty()) {
             refresh(player, session, message("order_unavailable"));
@@ -687,6 +778,8 @@ public final class TicketMachine {
         return true;
     }
 
+    // Inventory snapshots for operations that must fit before committing
+
     static List<ItemStack> copySlots(Inventory inventory) {
         List<ItemStack> slots = new ArrayList<>(inventory.items.size());
         inventory.items.forEach(stack -> slots.add(stack.copy()));
@@ -721,13 +814,10 @@ public final class TicketMachine {
     }
 
     // Search the complete catalog before slicing it into pages.
-    private static boolean matchesSearch(Offer offer, String query) {
-        if (query.isEmpty()) {
-            return true;
-        }
+    private static boolean matchesSearch(Offer offer, String[] terms) {
         String name = (offer.stack().getHoverName().getString() + " "
                 + BuiltInRegistries.ITEM.getKey(offer.stack().getItem())).toLowerCase(Locale.ROOT);
-        for (String term : query.toLowerCase(Locale.ROOT).split("\\s+")) {
+        for (String term : terms) {
             if (!name.contains(term)) {
                 return false;
             }
@@ -735,8 +825,13 @@ public final class TicketMachine {
         return true;
     }
 
-    private static List<Offer> offers(ServerPlayer player, BlockPos pos, boolean colony) {
-        return colony ? MineColoniesOrders.offers(player, pos) : TicketCatalog.offers();
+    private static List<Offer> offers(ServerPlayer player, BlockPos pos, Market market) {
+        return switch (market) {
+            case SHOP -> TicketCatalog.shop(player).offers();
+            case COLONY -> MineColoniesOrders.offers(player, pos);
+            case BUYBACK -> TicketCatalog.buyback(player);
+            case MERCHANT -> TicketCatalog.merchant(player).offers();
+        };
     }
 
     private static List<Coin> coins() {

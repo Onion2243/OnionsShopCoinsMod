@@ -16,8 +16,8 @@ world.
   withdrawals. See what remains in your chute, what you collected, and what
   reached the colony warehouse.
 - **Build a six-block Kiosk Machine** with four bases, a terminal, and an output
-  chute. JEI shows the crafting recipes, a rotatable 3D assembly preview, and a
-  front-view placement guide.
+  chute. Hover over any Kiosk part or Bounty Board item and hold **W** to
+  see its Ponder assembly and setup guides.
 - **Search and buy in bulk.** Find offers by item name or registry ID, select
   multiple sets, and see the total before buying. Queue several purchases in
   your private chute and collect them when you have room.
@@ -44,4 +44,5 @@ Iron's Spells 'n Spellbooks, and Occultism. You can also set per-item prices
 for MineColonies supplies.
 
 **Minecraft 1.21.1 · NeoForge**
-JEI, MineColonies, and War 'N Taxes integrations are optional.
+Ponder 1.0.81 or newer is required on the client. Create, JEI, and the other
+integration mods are optional.

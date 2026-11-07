@@ -10,6 +10,7 @@ import java.util.function.Consumer;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.CycleButton;
+import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.MultiLineEditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
@@ -18,7 +19,7 @@ public final class ShopCoinsConfigScreen extends Screen {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 
     private enum Section {
-        SHOP("shop"), COLONY("colony"), BOUNTY("bounty"), QUESTS("quests");
+        SHOP("shop"), BUYBACK("buyback"), MERCHANTS("merchants"), COLONY("colony"), BOUNTY("bounty"), QUESTS("quests");
 
         private final String label;
 
@@ -32,6 +33,9 @@ public final class ShopCoinsConfigScreen extends Screen {
     private JsonObject document;
     private Section section = Section.SHOP;
     private String offers;
+    private String dailyShopLimit;
+    private String buyback;
+    private String merchants;
     private String prices;
     private String quests;
     private String repeatable;
@@ -47,6 +51,9 @@ public final class ShopCoinsConfigScreen extends Screen {
             source = KioskSettings.editorText();
             document = KioskSettings.editorDocument(source);
             offers = GSON.toJson(document.get(KioskSettings.SHOP));
+            dailyShopLimit = document.get(KioskSettings.SHOP_LIMIT).getAsString();
+            buyback = GSON.toJson(document.get(KioskSettings.BUYBACK));
+            merchants = GSON.toJson(document.get(KioskSettings.MERCHANTS));
             prices = GSON.toJson(document.getAsJsonObject(KioskSettings.COLONY).get(KioskSettings.PRICES));
             quests = GSON.toJson(document.getAsJsonObject(KioskSettings.BOARD).get(KioskSettings.QUESTS));
             repeatable = GSON.toJson(document.getAsJsonObject(KioskSettings.BOARD).get(KioskSettings.REPEATABLE));
@@ -57,6 +64,8 @@ public final class ShopCoinsConfigScreen extends Screen {
         raw = source == null ? "" : source;
     }
 
+    // Section tabs and field editors
+
     @Override
     protected void init() {
         int editorWidth = Math.min(560, width - 24);
@@ -64,7 +73,8 @@ public final class ShopCoinsConfigScreen extends Screen {
         if (document == null) {
             editor(left, 45, editorWidth, text("repair"), raw, value -> raw = value);
         } else {
-            int tabWidth = (editorWidth - 12) / 4;
+            int tabs = Section.values().length;
+            int tabWidth = (editorWidth - (tabs - 1) * 4) / tabs;
             for (Section tab : Section.values()) {
                 Button button = Button.builder(text(tab.label), pressed -> {
                     section = tab;
@@ -73,7 +83,17 @@ public final class ShopCoinsConfigScreen extends Screen {
                 addRenderableWidget(button).active = section != tab;
             }
             switch (section) {
-                case SHOP -> editor(left, 84, editorWidth, text("offer_rows"), offers, value -> offers = value);
+                case SHOP -> {
+                    var limit = new EditBox(font, left, 83, 88, 18, text("shop_limit"));
+                    limit.setMaxLength(10);
+                    limit.setFilter(value -> value.chars().allMatch(c -> c >= '0' && c <= '9'));
+                    limit.setValue(dailyShopLimit);
+                    limit.setResponder(value -> dailyShopLimit = value);
+                    addRenderableWidget(limit);
+                    editor(left, 107, editorWidth, text("offer_rows"), offers, value -> offers = value);
+                }
+                case BUYBACK -> editor(left, 84, editorWidth, text("buyback_rows"), buyback, value -> buyback = value);
+                case MERCHANTS -> editor(left, 84, editorWidth, text("merchant_rows"), merchants, value -> merchants = value);
                 case COLONY -> {
                     toggle(left, 72, editorWidth, KioskSettings.COLONY, KioskSettings.ORDERS);
                     editor(left, 109, editorWidth, text("price_rows"), prices, value -> prices = value);
@@ -81,6 +101,7 @@ public final class ShopCoinsConfigScreen extends Screen {
                 case BOUNTY -> {
                     toggle(left, 72, editorWidth, KioskSettings.BOARD, KioskSettings.COLONY_REQUESTS);
                     toggle(left, 96, editorWidth, KioskSettings.BOARD, KioskSettings.COLONIST_DELIVERY);
+                    toggle(left, 120, editorWidth, KioskSettings.BOARD, KioskSettings.PVP_BOUNTIES);
                 }
                 case QUESTS -> {
                     addRenderableWidget(Button.builder(text(editRepeatable ? "edit_one_time" : "edit_repeatable"), button -> {
@@ -121,11 +142,16 @@ public final class ShopCoinsConfigScreen extends Screen {
                         (button, value) -> options.addProperty(key, value)));
     }
 
+    // Save the edited settings
+
     private void save() {
         try {
             String edited = raw;
             if (document != null) {
+                document.addProperty(KioskSettings.SHOP_LIMIT, Integer.parseInt(dailyShopLimit));
                 document.add(KioskSettings.SHOP, JsonParser.parseString(offers).getAsJsonArray());
+                document.add(KioskSettings.BUYBACK, JsonParser.parseString(buyback).getAsJsonArray());
+                document.add(KioskSettings.MERCHANTS, JsonParser.parseString(merchants).getAsJsonObject());
                 document.getAsJsonObject(KioskSettings.COLONY).add(KioskSettings.PRICES,
                         JsonParser.parseString(prices).getAsJsonObject());
                 document.getAsJsonObject(KioskSettings.BOARD).add(KioskSettings.QUESTS,
@@ -150,10 +176,16 @@ public final class ShopCoinsConfigScreen extends Screen {
         if (document != null && section != Section.BOUNTY) {
             String label = switch (section) {
                 case SHOP -> "offer_rows";
+                case BUYBACK -> "buyback_rows";
+                case MERCHANTS -> "merchant_rows";
                 case COLONY -> "price_rows";
                 case QUESTS -> "quest_rows";
                 case BOUNTY -> throw new IllegalStateException();
             };
+            if (section == Section.SHOP) {
+                int labelX = (width - Math.min(560, width - 24)) / 2 + 94;
+                graphics.drawString(font, text("shop_limit"), labelX, 88, 0xffdddddd);
+            }
             int y = section == Section.QUESTS ? 95 : section == Section.COLONY ? 97 : 72;
             graphics.drawCenteredString(font, text(label), width / 2, y, 0xffdddddd);
         }

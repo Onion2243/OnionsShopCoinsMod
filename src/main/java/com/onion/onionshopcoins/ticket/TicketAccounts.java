@@ -16,6 +16,7 @@ import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.saveddata.SavedData;
 
@@ -26,9 +27,20 @@ final class TicketAccounts extends SavedData {
     private final Map<Output, List<QueuedOrder>> outputs = new HashMap<>();
     private final Map<UUID, List<TicketView.Receipt>> history = new HashMap<>();
     private final Map<UUID, Set<ResourceLocation>> completedQuests = new HashMap<>();
+    private final Map<UUID, Map<ResourceLocation, Long>> dailyPurchases = new HashMap<>();
+    private final Map<UUID, Map<ResourceLocation, Long>> dailySales = new HashMap<>();
+    private String merchantVisit = "";
+    private final Map<ResourceLocation, Long> merchantSales = new HashMap<>();
+    private long purchaseDay = Long.MIN_VALUE;
     final Map<UUID, PlayerBounty> bounties = new LinkedHashMap<>();
+    final PvpBounties pvp = new PvpBounties();
 
     record PlayerBounty(UUID owner, String name, ItemStack item, int quantity, int reward, boolean delivered) {}
+
+    long postedBounties(UUID owner) {
+        return bounties.values().stream().filter(bounty -> bounty.owner().equals(owner)).count()
+                + pvp.active.values().stream().filter(hunt -> hunt.poster().equals(owner)).count();
+    }
 
     record QueuedOrder(UUID id, ItemStack stack) {
         QueuedOrder withCount(int amount) {
@@ -42,13 +54,76 @@ final class TicketAccounts extends SavedData {
         }
     }
 
+    // World-wide account storage
+
     static TicketAccounts get(ServerPlayer player) {
-        return player.serverLevel().getServer().overworld().getDataStorage()
+        return get(player.serverLevel());
+    }
+
+    static TicketAccounts get(ServerLevel level) {
+        return level.getServer().overworld().getDataStorage()
                 .computeIfAbsent(FACTORY, "onionsshopcoins_ticket_accounts");
     }
 
     long balance(UUID player) {
         return balances.getOrDefault(player, 0L);
+    }
+
+    // Purchase, merchant stock, and buyback counters
+
+    long purchasedToday(ServerPlayer player, ResourceLocation item) {
+        return purchaseDay == BountyBoard.day(player)
+                ? dailyPurchases.getOrDefault(player.getUUID(), Map.of()).getOrDefault(item, 0L) : 0;
+    }
+
+    long purchasedToday(ServerPlayer player) {
+        if (purchaseDay != BountyBoard.day(player)) {
+            return 0;
+        }
+        return dailyPurchases.getOrDefault(player.getUUID(), Map.of()).values().stream()
+                .mapToLong(Long::longValue).sum();
+    }
+
+    long merchantSold(String visit, ResourceLocation item) {
+        return merchantVisit.equals(visit) ? merchantSales.getOrDefault(item, 0L) : 0;
+    }
+
+    void countMerchantPurchase(String visit, ItemStack stack) {
+        if (!merchantVisit.equals(visit)) {
+            merchantVisit = visit;
+            merchantSales.clear();
+        }
+        var item = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem());
+        merchantSales.merge(item, (long) stack.getCount(), (count, added) -> Math.min(Integer.MAX_VALUE, count + added));
+        setDirty();
+    }
+
+    long soldToday(ServerPlayer player, ResourceLocation item) {
+        return purchaseDay == BountyBoard.day(player)
+                ? dailySales.getOrDefault(player.getUUID(), Map.of()).getOrDefault(item, 0L) : 0;
+    }
+
+    void sell(ServerPlayer player, ItemStack item, int quantity, long payout) {
+        setBalance(player.getUUID(), balance(player.getUUID()) + payout);
+        countTrade(player, item.copyWithCount(quantity), dailySales);
+        record(player, "sale", item.getHoverName().getString(), payout, quantity);
+    }
+
+    void countPurchase(ServerPlayer player, ItemStack stack) {
+        countTrade(player, stack, dailyPurchases);
+    }
+
+    private void countTrade(ServerPlayer player, ItemStack stack, Map<UUID, Map<ResourceLocation, Long>> trades) {
+        long day = BountyBoard.day(player);
+        if (purchaseDay != day) {
+            dailyPurchases.clear();
+            dailySales.clear();
+            purchaseDay = day;
+        }
+        var item = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem());
+        trades.computeIfAbsent(player.getUUID(), ignored -> new HashMap<>())
+                .merge(item, (long) stack.getCount(), (count, added) -> Math.min(Integer.MAX_VALUE, count + added));
+        setDirty();
     }
 
     void setBalance(UUID player, long balance) {
@@ -73,10 +148,26 @@ final class TicketAccounts extends SavedData {
     }
 
     // Save the completion marker alongside the coin reward.
-    void completeQuest(ServerPlayer player, ResourceLocation id, String title, int quantity) {
+    void completeQuest(ServerPlayer player, ResourceLocation id, String title, int quantity, int coins) {
         UUID owner = player.getUUID();
         completedQuests.computeIfAbsent(owner, ignored -> new HashSet<>()).add(id);
-        record(player, "bounty_items", title, 0, quantity);
+        creditBounty(owner, title, quantity, coins);
+    }
+
+    void creditBounty(UUID owner, String title, int quantity, long coins) {
+        setBalance(owner, balance(owner) + coins);
+        record(owner, UUID.randomUUID(), coins > 0 ? "bounty" : "bounty_items", title, coins, quantity);
+    }
+
+    void queueBountyItems(UUID owner, ServerLevel level, BlockPos board, List<ItemStack> rewards) {
+        if (!rewards.isEmpty()) {
+            var output = new Output(owner, level.dimension().location().toString(), board.immutable());
+            var queue = outputs.computeIfAbsent(output, ignored -> new ArrayList<>());
+            for (ItemStack reward : rewards) {
+                queue.add(new QueuedOrder(null, reward.copy()));
+            }
+            setDirty();
+        }
     }
 
     // The charge, receipt and pending payout are saved together.
@@ -103,7 +194,11 @@ final class TicketAccounts extends SavedData {
     }
 
     private void record(ServerPlayer player, UUID id, String type, String detail, long coins, long quantity) {
-        List<TicketView.Receipt> receipts = history.computeIfAbsent(player.getUUID(), key -> new ArrayList<>());
+        record(player.getUUID(), id, type, detail, coins, quantity);
+    }
+
+    private void record(UUID player, UUID id, String type, String detail, long coins, long quantity) {
+        List<TicketView.Receipt> receipts = history.computeIfAbsent(player, key -> new ArrayList<>());
         String label = detail.length() <= 256 ? detail : detail.substring(0, 256);
         receipts.addFirst(new TicketView.Receipt(id, System.currentTimeMillis(), type, label, coins, quantity, 0, 0));
         if (receipts.size() > TicketView.HISTORY_LIMIT) {
@@ -138,6 +233,8 @@ final class TicketAccounts extends SavedData {
         }
         setDirty();
     }
+
+    // Saved account data and legacy reads
 
     private static TicketAccounts load(CompoundTag tag, HolderLookup.Provider registries) {
         TicketAccounts accounts = new TicketAccounts();
@@ -194,6 +291,14 @@ final class TicketAccounts extends SavedData {
             }
             accounts.completedQuests.put(UUID.fromString(owner), completed);
         }
+        accounts.pvp.load(tag.getCompound("pvpBounties"));
+        if (tag.contains("purchaseDay")) {
+            accounts.purchaseDay = tag.getLong("purchaseDay");
+            loadTrades(tag.getCompound("dailyPurchases"), accounts.dailyPurchases);
+            loadTrades(tag.getCompound("dailySales"), accounts.dailySales);
+        }
+        accounts.merchantVisit = tag.getString("merchantVisit");
+        loadTradeCounts(tag.getCompound("merchantSales"), accounts.merchantSales);
         return accounts;
     }
 
@@ -253,6 +358,41 @@ final class TicketAccounts extends SavedData {
             savedQuests.put(owner.toString(), ids);
         });
         tag.put("completedQuests", savedQuests);
+        tag.put("pvpBounties", pvp.save());
+        tag.putLong("purchaseDay", purchaseDay);
+        tag.put("dailyPurchases", saveTrades(dailyPurchases));
+        tag.put("dailySales", saveTrades(dailySales));
+        tag.putString("merchantVisit", merchantVisit);
+        tag.put("merchantSales", saveTradeCounts(merchantSales));
         return tag;
+    }
+
+    private static void loadTrades(CompoundTag saved, Map<UUID, Map<ResourceLocation, Long>> trades) {
+        for (String owner : saved.getAllKeys()) {
+            Map<ResourceLocation, Long> counts = new HashMap<>();
+            loadTradeCounts(saved.getCompound(owner), counts);
+            trades.put(UUID.fromString(owner), counts);
+        }
+    }
+
+    private static CompoundTag saveTrades(Map<UUID, Map<ResourceLocation, Long>> trades) {
+        CompoundTag saved = new CompoundTag();
+        trades.forEach((owner, counts) -> saved.put(owner.toString(), saveTradeCounts(counts)));
+        return saved;
+    }
+
+    private static void loadTradeCounts(CompoundTag items, Map<ResourceLocation, Long> counts) {
+        for (String id : items.getAllKeys()) {
+            var item = ResourceLocation.tryParse(id);
+            if (item != null && items.getLong(id) > 0) {
+                counts.put(item, items.getLong(id));
+            }
+        }
+    }
+
+    private static CompoundTag saveTradeCounts(Map<ResourceLocation, Long> counts) {
+        CompoundTag items = new CompoundTag();
+        counts.forEach((item, count) -> items.putLong(item.toString(), count));
+        return items;
     }
 }

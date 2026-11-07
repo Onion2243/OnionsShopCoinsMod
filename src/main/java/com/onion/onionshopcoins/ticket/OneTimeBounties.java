@@ -9,12 +9,14 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.Level;
 
 final class OneTimeBounties {
-    record Quest(BountyDefinition definition, ItemStack item, List<ItemStack> rewards) {
+    record Quest(BountyDefinition definition, List<ItemStack> requirements, List<ItemStack> rewards) {
         BountyView.Request row() {
-            return new BountyView.Request(definition.title(), item, definition.quantity(), 0,
-                    false, false, BountyView.Action.NONE, rewards);
+            return new BountyView.Request(definition.title(), requirements.getFirst(), requirements.getFirst().getCount(),
+                    definition.coins(), false, false, BountyView.Action.NONE, rewards)
+                    .withRequirements("quest/" + definition.id(), requirements, List.of());
         }
     }
 
@@ -27,16 +29,29 @@ final class OneTimeBounties {
             if (completed.contains(definition.id()) || !completed.containsAll(definition.dependencies())) {
                 continue;
             }
-            var item = BuiltInRegistries.ITEM.get(definition.item());
-            if (item != Items.AIR && item.isEnabled(player.level().enabledFeatures())) {
-                ItemStack sample = new ItemStack(item);
-                var rewards = BountyRewards.resolve(player, definition.rewards());
-                if (definition.quantity() <= BountyView.maxQuantity(sample) && !rewards.isEmpty()) {
-                    quests.add(new Quest(definition, sample, rewards));
-                }
+            var requirements = resolveRequirements(player.level(), definition);
+            var rewards = BountyRewards.resolve(player.level(), definition.rewards());
+            if (!requirements.isEmpty() && rewards.size() == definition.rewards().size()) {
+                quests.add(new Quest(definition, requirements, rewards));
             }
         }
         return List.copyOf(quests);
+    }
+
+    static List<ItemStack> resolveRequirements(Level level, BountyDefinition definition) {
+        List<ItemStack> requirements = new ArrayList<>();
+        for (var row : definition.requirements()) {
+            var item = BuiltInRegistries.ITEM.get(row.item());
+            if (item == Items.AIR || !item.isEnabled(level.enabledFeatures())) {
+                return List.of();
+            }
+            ItemStack stack = new ItemStack(item, row.quantity());
+            if (row.quantity() > BountyView.maxQuantity(stack)) {
+                return List.of();
+            }
+            requirements.add(stack);
+        }
+        return List.copyOf(requirements);
     }
 
     static Component turnIn(ServerPlayer player, Quest quoted) {
@@ -47,13 +62,18 @@ final class OneTimeBounties {
         if (!stillAvailable) {
             return BountyBoard.message("stale");
         }
-        if (BountyInventory.availableItems(player, quoted.item()) < definition.quantity()) {
-            return BountyBoard.message("missing", definition.quantity(), quoted.item().getHoverName());
+        if (definition.coins() > Long.MAX_VALUE - accounts.balance(player.getUUID())) {
+            return TicketMachine.message("balance_limit");
         }
-        if (!BountyInventory.exchange(player, quoted.item(), definition.quantity(), quoted.rewards())) {
+        ItemStack missing = BountyInventory.missing(player, quoted.requirements());
+        if (!missing.isEmpty()) {
+            return BountyBoard.message("missing", missing.getCount(), missing.getHoverName());
+        }
+        if (!BountyInventory.exchange(player, quoted.requirements(), quoted.rewards())) {
             return BountyBoard.message("reward_space");
         }
-        accounts.completeQuest(player, definition.id(), definition.title(), definition.quantity());
-        return BountyBoard.message("complete_items");
+        accounts.completeQuest(player, definition.id(), definition.title(),
+                quoted.requirements().stream().mapToInt(ItemStack::getCount).sum(), definition.coins());
+        return BountyBoard.rewardMessage(definition.coins(), quoted.rewards());
     }
 }

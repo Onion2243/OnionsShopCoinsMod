@@ -4,6 +4,7 @@ import com.onion.onionshopcoins.OnionsShopCoins;
 import com.onion.onionshopcoins.item.ModItems;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionResult;
@@ -19,6 +20,8 @@ import net.minecraft.world.level.block.state.StateDefinition;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.BlockHitResult;
 import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.capabilities.Capabilities;
+import net.neoforged.neoforge.capabilities.RegisterCapabilitiesEvent;
 import net.neoforged.neoforge.registries.DeferredBlock;
 import net.neoforged.neoforge.registries.DeferredRegister;
 
@@ -40,10 +43,17 @@ public final class TicketBlocks {
     // Registers the blocks and their matching inventory items.
     public static void register(IEventBus bus) {
         BLOCKS.register(bus);
+        bus.addListener(TicketBlocks::registerInputCapability);
         ModItems.ITEMS.registerSimpleBlockItem(BASE);
         ModItems.ITEMS.registerSimpleBlockItem(TERMINAL);
         ModItems.ITEMS.registerSimpleBlockItem(CHUTE);
         ModItems.ITEMS.registerSimpleBlockItem(BOUNTY_BOARD);
+    }
+
+    private static void registerInputCapability(RegisterCapabilitiesEvent event) {
+        event.registerBlock(Capabilities.ItemHandler.BLOCK, (level, pos, state, entity, side) ->
+                level instanceof ServerLevel server ? new BountyBoardInput(server, pos.immutable()) : null,
+                BOUNTY_BOARD.get());
     }
 
     static boolean assembled(Level level, BlockPos pos) {
@@ -163,7 +173,7 @@ public final class TicketBlocks {
 
         @Override
         protected BlockState mirror(BlockState state, Mirror mirror) {
-            return state.rotate(mirror.getRotation(state.getValue(BlockStateProperties.HORIZONTAL_FACING)));
+            return rotate(state, mirror.getRotation(state.getValue(BlockStateProperties.HORIZONTAL_FACING)));
         }
 
     }

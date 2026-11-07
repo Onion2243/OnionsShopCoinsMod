@@ -29,6 +29,13 @@ sourceSets.main.resources {
 
 repositories {
     maven {
+        url = 'https://maven.createmod.net'
+        content {
+            includeGroup('net.createmod.ponder')
+            includeGroup('dev.engine-room.flywheel')
+        }
+    }
+    maven {
         url = 'https://maven.blamejared.com/'
         content { includeGroup('mezz.jei') }
     }
@@ -58,12 +65,14 @@ neoForge {
     runs {
         client {
             client()
+            jvmArgument '--add-modules=jdk.incubator.vector'
             // Comma-separated list of namespaces to load gametests from. Empty = all namespaces.
             systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
         }
 
         server {
             server()
+            jvmArgument '--add-modules=jdk.incubator.vector'
             programArgument '--nogui'
             systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
         }
@@ -119,6 +128,7 @@ configurations {
 }
 
 dependencies {
+    implementation "net.createmod.ponder:ponder-neoforge:${ponder_version}+mc${minecraft_version}"
     def installedJei = file("run/mods/jei-${minecraft_version}-neoforge-${jei_version}.jar")
     if (installedJei.isFile()) {
         compileOnly files(installedJei)
@@ -161,6 +171,7 @@ var generateModMetadata = tasks.register("generateModMetadata", ProcessResources
             mod_license            : mod_license,
             mod_version            : mod_version,
             mod_description        : mod_description,
+            ponder_version         : ponder_version,
     ]
     inputs.properties replaceProperties
     expand replaceProperties

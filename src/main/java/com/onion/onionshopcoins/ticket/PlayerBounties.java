@@ -25,8 +25,7 @@ final class PlayerBounties {
         if (balance < reward) {
             return new Result(message("post_funds"), false);
         }
-        if (accounts.bounties.values().stream().filter(bounty -> bounty.owner().equals(owner)).count()
-                >= BountyView.PLAYER_POST_LIMIT) {
+        if (accounts.postedBounties(owner) >= BountyView.PLAYER_POST_LIMIT) {
             return new Result(message("post_owner_limit"), false);
         }
         if (accounts.bounties.values().stream().filter(bounty -> !bounty.delivered()).count()

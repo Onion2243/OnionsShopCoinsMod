@@ -4,14 +4,17 @@ import com.onion.onionshopcoins.KioskSettings;
 import com.onion.onionshopcoins.OnionsShopCoins;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.ItemTags;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.BlockItem;
@@ -23,6 +26,82 @@ import net.neoforged.neoforge.items.ItemHandlerHelper;
 
 final class MineColoniesOrders {
     private static boolean warned;
+
+    static boolean isPostbox(ServerLevel level, BlockPos pos) {
+        return BuiltInRegistries.BLOCK.getKey(level.getBlockState(pos).getBlock())
+                .equals(ResourceLocation.fromNamespaceAndPath("minecolonies", "blockpostbox"));
+    }
+
+    // Use the postbox as the courier's native destination and respect colony hut access.
+    static IItemHandler bountyPostbox(ServerLevel level, BlockPos pos, UUID owner) {
+        Object tile = level.getBlockEntity(pos);
+        if (tile == null) {
+            return null;
+        }
+        try {
+            Object colony = call(tile, "getColony");
+            if (colony == null) {
+                return null;
+            }
+            Object permissions = call(colony, "getPermissions");
+            Class<?> type = Class.forName("com.minecolonies.api.colony.permissions.IPermissions");
+            Class<?> action = Class.forName("com.minecolonies.api.colony.permissions.Action");
+            Class<?> rankType = Class.forName("com.minecolonies.api.colony.permissions.Rank");
+            Object rank = type.getMethod("getRank", UUID.class).invoke(permissions, owner);
+            if (!(boolean) type.getMethod("hasPermission", rankType, action)
+                    .invoke(permissions, rank, action.getField("ACCESS_HUTS").get(null))) {
+                return null;
+            }
+            return (IItemHandler) tile.getClass().getMethod("getItemHandlerCap", Direction.class)
+                    .invoke(tile, (Direction) null);
+        } catch (ReflectiveOperationException | LinkageError | ClassCastException error) {
+            if (!warned) {
+                OnionsShopCoins.LOGGER.warn("Could not access the MineColonies bounty postbox", error);
+                warned = true;
+            }
+            return null;
+        }
+    }
+
+    static int requestBountySupplies(ServerLevel level, BlockPos input, List<ItemStack> demand) {
+        int requested = 0;
+        try {
+            Object tile = level.getBlockEntity(input);
+            Object postbox = tile == null ? null : call(tile, "getBuilding");
+            if (postbox == null) {
+                return -1;
+            }
+            Class<?> requestable = Class.forName("com.minecolonies.api.colony.requestsystem.requestable.IRequestable");
+            Class<?> stackType = Class.forName("com.minecolonies.api.colony.requestsystem.requestable.Stack");
+            Class<?> requestType = Class.forName("com.minecolonies.api.colony.requestsystem.request.IRequest");
+            var stackConstructor = stackType.getConstructor(ItemStack.class, int.class, int.class);
+            var create = postbox.getClass().getMethod("createRequest", requestable, boolean.class);
+            var open = (Collection<?>) postbox.getClass().getMethod("getOpenRequests", int.class).invoke(postbox, -1);
+            for (ItemStack item : demand) {
+                int missing = item.getCount();
+                for (Object request : open) {
+                    Object value = requestType.getMethod("getRequest").invoke(request);
+                    if (stackType.isInstance(value) && (boolean) stackType.getMethod("matches", ItemStack.class)
+                            .invoke(value, item)) {
+                        missing = Math.max(0, missing - (int) stackType.getMethod("getCount").invoke(value));
+                    }
+                }
+                if (missing > 0) {
+                    Object stack = stackConstructor.newInstance(item.copyWithCount(1), missing, missing);
+                    if (create.invoke(postbox, stack, false) != null) {
+                        requested += missing;
+                    }
+                }
+            }
+            return requested;
+        } catch (ReflectiveOperationException | LinkageError | ClassCastException error) {
+            if (!warned) {
+                OnionsShopCoins.LOGGER.warn("Could not submit bounty supplies to the MineColonies Postbox", error);
+                warned = true;
+            }
+            return requested > 0 ? requested : -1;
+        }
+    }
 
     static List<TicketMachine.Offer> offers(ServerPlayer player, BlockPos terminal) {
         if (!ModList.get().isLoaded("minecolonies")) {

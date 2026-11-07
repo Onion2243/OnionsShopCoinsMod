@@ -12,7 +12,6 @@ import mezz.jei.api.gui.handlers.IGuiProperties;
 import mezz.jei.api.ingredients.ITypedIngredient;
 import mezz.jei.api.registration.IGuiHandlerRegistration;
 import mezz.jei.api.registration.IRecipeRegistration;
-import mezz.jei.api.registration.IRecipeCategoryRegistration;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.renderer.Rect2i;
 import net.minecraft.network.chat.Component;
@@ -26,17 +25,8 @@ public final class ShopCoinsJeiPlugin implements IModPlugin {
         return ResourceLocation.fromNamespaceAndPath(OnionsShopCoins.MODID, "ticket_machine");
     }
 
-    // Registers the block arrangement as a separate JEI view.
-    @Override
-    public void registerCategories(IRecipeCategoryRegistration registration) {
-        var gui = registration.getJeiHelpers().getGuiHelper();
-        registration.addRecipeCategories(new TicketStructureCategory(gui, false), new TicketStructureCategory(gui, true));
-    }
-
     @Override
     public void registerRecipes(IRecipeRegistration registration) {
-        registration.addRecipes(TicketStructureCategory.TYPE, List.of(TicketStructureCategory.Layout.MACHINE));
-        registration.addRecipes(TicketStructureCategory.BOARD_TYPE, List.of(TicketStructureCategory.Layout.BOARD));
         registration.addItemStackInfo(List.of(new ItemStack(TicketBlocks.TERMINAL.get()),
                 new ItemStack(TicketBlocks.BASE.get()), new ItemStack(TicketBlocks.CHUTE.get())), Component.translatable("jei.onionsshopcoins.machine"));
         registration.addItemStackInfo(List.of(new ItemStack(ModItems.COIN_VALUE_ONE.get()),

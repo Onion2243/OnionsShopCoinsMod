@@ -35,17 +35,29 @@ final class BountyInventory {
 
     // Simulate both sides before consuming the requested items or paying rewards.
     static boolean exchange(ServerPlayer player, ItemStack wanted, int remaining, List<ItemStack> rewards) {
+        return exchange(player, List.of(wanted.copyWithCount(remaining)), rewards);
+    }
+
+    static ItemStack missing(ServerPlayer player, List<ItemStack> requirements) {
+        return requirements.stream().filter(item -> availableItems(player, item) < item.getCount())
+                .findFirst().orElse(ItemStack.EMPTY);
+    }
+
+    static boolean exchange(ServerPlayer player, List<ItemStack> requirements, List<ItemStack> rewards) {
         var inventory = player.getInventory();
         var slots = TicketMachine.copySlots(inventory);
-        for (ItemStack stack : slots) {
-            if (matches(stack, wanted)) {
-                int removed = Math.min(remaining, stack.getCount());
-                stack.shrink(removed);
-                remaining -= removed;
+        for (ItemStack wanted : requirements) {
+            int remaining = wanted.getCount();
+            for (ItemStack stack : slots) {
+                if (matches(stack, wanted)) {
+                    int removed = Math.min(remaining, stack.getCount());
+                    stack.shrink(removed);
+                    remaining -= removed;
+                }
             }
-        }
-        if (remaining != 0) {
-            return false;
+            if (remaining != 0) {
+                return false;
+            }
         }
         for (ItemStack reward : rewards) {
             if (TicketMachine.insert(slots, inventory, reward) != 0) {
